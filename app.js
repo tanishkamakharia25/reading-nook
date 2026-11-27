@@ -176,6 +176,8 @@ let progressPromptState = null; // { bookId, moveToReading }
 let readingModeBookId = null;
 let readingModeOpen = false;
 let soundDrawerOpen = false;
+let bookDrawerOpen = false;
+let activeRmShelfTab = 'reading';
 let sessionControlsTimer = null;
 let readingTimerInterval = null;
 let readingTimerRunning = false;
@@ -407,6 +409,7 @@ function applyTheme(theme) {
         darkBtn.classList.toggle('active', isDark);
         darkBtn.setAttribute('aria-pressed', String(isDark));
     }
+    renderFormatDistributionChart();
 }
 
 function setTheme(theme) {
@@ -1232,7 +1235,7 @@ async function confirmRating() {
 
     library = library.map(b =>
         b.id === bookId
-            ? { ...b, status: 'read', rating: ratingVal, note }
+            ? { ...b, status: 'read', rating: ratingVal, note, finishedAt: b.finishedAt || Date.now() }
             : b
     );
     closeRatingModal();
@@ -1606,6 +1609,9 @@ function handleOverlayClick(event, type) {
 }
 
 document.addEventListener('keydown', event => {
+    const tag = (event.target?.tagName || '').toLowerCase();
+    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+
     if (event.key === 'Escape') {
         const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
         const anyModalOpen = modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'));
@@ -1617,6 +1623,10 @@ document.addEventListener('keydown', event => {
         closeEditModal();
         closeCoverPicker();
         closeProgressPrompt();
+        if (!anyModalOpen && bookDrawerOpen) {
+            closeBookDrawer();
+            return;
+        }
         if (!anyModalOpen && soundDrawerOpen) {
             closeSoundDrawer();
             return;
@@ -1624,6 +1634,29 @@ document.addEventListener('keydown', event => {
         if (!anyModalOpen && readingModeOpen) {
             closeReadingMode();
         }
+        return;
+    }
+
+    if (!readingModeOpen || isTyping) return;
+    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
+    if (modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'))) return;
+
+    if (event.code === 'Space' && !bookDrawerOpen && !soundDrawerOpen) {
+        event.preventDefault();
+        toggleReadingTimer();
+    } else if ((event.key === 'f' || event.key === 'F') && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        toggleReadingFullscreen();
+    } else if ((event.key === 'm' || event.key === 'M') && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        toggleSoundDrawer();
+    } else if ((event.key === 'k' || event.key === 'K' || event.key === '/') && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        toggleBookDrawer();
+    } else if (event.key === 'ArrowRight' && !readingTimerRunning && !bookDrawerOpen && !soundDrawerOpen) {
+        cycleReadingModeBook(1);
+    } else if (event.key === 'ArrowLeft' && !readingTimerRunning && !bookDrawerOpen && !soundDrawerOpen) {
+        cycleReadingModeBook(-1);
     }
 });
 
@@ -2391,11 +2424,31 @@ function updateUI({ persist = false } = {}) {
     }
 
     renderGenreLegend();
+    renderFormatDistributionChart();
 
     if (readingModeOpen) {
         populateReadingModeSwitcher();
         renderReadingModeBook();
     }
+}
+
+function toggleFormatFilterFromChart(formatKey) {
+    const next = formatKey === 'all' || activeFormatFilter === formatKey ? 'all' : formatKey;
+    activeFormatFilter = next;
+    const formatSelect = document.getElementById('format-filter');
+    if (formatSelect) formatSelect.value = next;
+    updateUI();
+}
+
+function renderFormatDistributionChart() {
+    const container = document.getElementById('format-distribution-root');
+    if (!container || !window.ReadingNookFormatChart?.render) return;
+    window.ReadingNookFormatChart.render(container, {
+        books: library,
+        activeFormat: activeFormatFilter,
+        isDark: document.body.classList.contains('dark-mode'),
+        onSelectFormat: toggleFormatFilterFromChart,
+    });
 }
 
 /* ==========================================================================
@@ -2535,6 +2588,7 @@ function updateSoundTriggerLabel() {
 }
 
 function openSoundDrawer() {
+    if (bookDrawerOpen) closeBookDrawer();
     soundDrawerOpen = true;
     document.getElementById('rm-drawer-backdrop')?.classList.add('is-open');
     const drawer = document.getElementById('rm-sound-drawer');
@@ -2570,6 +2624,196 @@ function toggleSoundDrawer() {
     if (soundDrawerOpen) closeSoundDrawer();
     else openSoundDrawer();
 }
+
+/* Visual Searchable Book Switcher Drawer (Left Side) */
+function openBookDrawer() {
+    if (soundDrawerOpen) closeSoundDrawer();
+    bookDrawerOpen = true;
+    document.getElementById('rm-book-drawer-backdrop')?.classList.add('is-open');
+    const drawer = document.getElementById('rm-book-drawer');
+    if (drawer) {
+        drawer.classList.add('is-open');
+        drawer.setAttribute('aria-hidden', 'false');
+    }
+    document.getElementById('rm-book-drawer-trigger')?.setAttribute('aria-expanded', 'true');
+    document.getElementById('rm-book-drawer-trigger')?.classList.add('is-active');
+
+    const hasNightstand = library.some(b => b.status === 'reading');
+    if (activeRmShelfTab === 'reading' && !hasNightstand) {
+        activeRmShelfTab = 'all';
+    }
+    syncReadingModeShelfTabs();
+    renderReadingModeBookList();
+    setTimeout(() => document.getElementById('rm-book-search')?.focus(), 140);
+}
+
+function closeBookDrawer() {
+    bookDrawerOpen = false;
+    document.getElementById('rm-book-drawer-backdrop')?.classList.remove('is-open');
+    const drawer = document.getElementById('rm-book-drawer');
+    if (drawer) {
+        drawer.classList.remove('is-open');
+        drawer.setAttribute('aria-hidden', 'true');
+    }
+    document.getElementById('rm-book-drawer-trigger')?.setAttribute('aria-expanded', 'false');
+    document.getElementById('rm-book-drawer-trigger')?.classList.remove('is-active');
+}
+
+function toggleBookDrawer() {
+    if (bookDrawerOpen) closeBookDrawer();
+    else openBookDrawer();
+}
+
+function handleCoverStageClick(event) {
+    if (readingTimerRunning) return;
+    event.stopPropagation();
+    toggleBookDrawer();
+}
+
+function syncReadingModeShelfTabs() {
+    document.querySelectorAll('[data-rm-shelf-tab]').forEach(btn => {
+        const isActive = btn.dataset.rmShelfTab === activeRmShelfTab;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', String(isActive));
+    });
+}
+
+function setReadingModeShelfTab(tab) {
+    activeRmShelfTab = ['reading', 'tbr', 'all'].includes(tab) ? tab : 'all';
+    syncReadingModeShelfTabs();
+    renderReadingModeBookList();
+}
+
+function getReadingModeCycleBooks() {
+    const nightstand = library.filter(b => b.status === 'reading');
+    if (nightstand.length && nightstand.some(b => b.id === readingModeBookId)) {
+        return nightstand;
+    }
+    return [...library].sort((a, b) => {
+        const score = s => (s === 'reading' ? 0 : s === 'tbr' ? 1 : 2);
+        return score(a.status) - score(b.status) || b.id - a.id;
+    });
+}
+
+function cycleReadingModeBook(step) {
+    const list = getReadingModeCycleBooks();
+    if (list.length <= 1) return;
+    const idx = list.findIndex(b => b.id === readingModeBookId);
+    const nextIdx = (idx === -1 ? 0 : (idx + step + list.length) % list.length);
+    readingModeBookId = list[nextIdx].id;
+    renderReadingModeBook();
+    renderReadingModeBookList();
+}
+
+function renderReadingModeBookList() {
+    const listEl = document.getElementById('rm-book-list');
+    if (!listEl) return;
+
+    const query = (document.getElementById('rm-book-search')?.value || '').trim().toLowerCase();
+    const sorted = [...library].sort((a, b) => {
+        const score = s => (s === 'reading' ? 0 : s === 'tbr' ? 1 : 2);
+        return score(a.status) - score(b.status) || b.id - a.id;
+    });
+
+    const filtered = sorted.filter(book => {
+        if (activeRmShelfTab !== 'all' && book.status !== activeRmShelfTab) return false;
+        if (!query) return true;
+        const hay = `${book.title || ''} ${book.author || ''} ${(book.genres || []).join(' ')}`.toLowerCase();
+        return hay.includes(query);
+    });
+
+    if (!filtered.length) {
+        listEl.innerHTML = `<p class="rm-book-list-empty">${query ? 'No matching titles found.' : 'No titles on this shelf yet.'}</p>`;
+        return;
+    }
+
+    listEl.innerHTML = filtered.map(book => {
+        const format = getBookFormat(book);
+        const primaryGenre = (book.genres && book.genres[0]) || 'Fantasy';
+        const tint = GENRE_COLORS[primaryGenre] || '#EAE1E6';
+        const safeCover = sanitizeSafeUrl(book.cover);
+        const initial = escapeHtml((book.title || '?').trim().charAt(0).toUpperCase());
+        const thumbHtml = safeCover
+            ? `<div class="rm-book-thumb" style="background: ${tint}"><img src="${escapeHtml(safeCover)}" alt="" referrerpolicy="no-referrer"></div>`
+            : `<div class="rm-book-thumb" style="background: ${tint}">${initial}</div>`;
+
+        const mode = getProgressMode(book);
+        const cur = Math.max(0, Math.floor(Number(book.progressCurrent) || 0));
+        const progressBit = mode === 'part' && cur > 0
+            ? ` · Part ${cur}`
+            : mode === 'chapter' && cur > 0
+                ? ` · Ch. ${cur}`
+                : '';
+        const shelfLabel = book.status === 'reading' ? 'Nightstand' : book.status === 'tbr' ? 'TBR' : book.status === 'read' ? 'Read' : 'Graveyard';
+        const subText = `${book.author || 'Unknown Author'} · ${shelfLabel}${progressBit}`;
+
+        return `
+            <button type="button" class="rm-book-item ${book.id === readingModeBookId ? 'active' : ''}" onclick="selectReadingModeBook(${book.id})">
+                ${thumbHtml}
+                <span class="rm-book-item-meta">
+                    <span class="rm-book-item-title">${escapeHtml(book.title)}</span>
+                    <span class="rm-book-item-sub">${escapeHtml(subText)}</span>
+                </span>
+            </button>
+        `;
+    }).join('');
+}
+
+/* Native Browser Fullscreen API Integration */
+function isReadingFullscreenActive() {
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function syncReadingFullscreenUI() {
+    const active = isReadingFullscreenActive();
+    const topLabel = document.getElementById('rm-fullscreen-label');
+    const topBtn = document.getElementById('rm-fullscreen-btn');
+    const dockBtn = document.getElementById('rm-dock-fs-btn');
+    if (topLabel) topLabel.textContent = active ? 'Exit full' : 'Fullscreen';
+    if (topBtn) topBtn.classList.toggle('is-active', active);
+    if (dockBtn) dockBtn.textContent = active ? 'Exit full' : 'Fullscreen';
+}
+
+function requestReadingFullscreen() {
+    const target = document.getElementById('reading-mode-overlay') || document.documentElement;
+    const req = target.requestFullscreen || target.webkitRequestFullscreen;
+    if (typeof req === 'function' && !isReadingFullscreenActive()) {
+        try {
+            const result = req.call(target);
+            if (result && typeof result.catch === 'function') {
+                result.catch(() => {
+                    // Gracefully stay in full-viewport overlay if host iframe blocks fullscreen
+                });
+            }
+        } catch {
+            // Gracefully stay in full-viewport overlay
+        }
+    }
+}
+
+function exitReadingFullscreen() {
+    if (!isReadingFullscreenActive()) return;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (typeof exit === 'function') {
+        try {
+            const result = exit.call(document);
+            if (result && typeof result.catch === 'function') result.catch(() => {});
+        } catch {
+            // Ignore exit errors
+        }
+    }
+}
+
+function toggleReadingFullscreen() {
+    if (isReadingFullscreenActive()) {
+        exitReadingFullscreen();
+    } else {
+        requestReadingFullscreen();
+    }
+}
+
+document.addEventListener('fullscreenchange', syncReadingFullscreenUI);
+document.addEventListener('webkitfullscreenchange', syncReadingFullscreenUI);
 
 function initReadingModeMusic() {
     const prefs = loadReadingModePrefs();
@@ -2679,11 +2923,14 @@ async function loadSpotifyUserPlaylists() {
     try {
         const res = await fetch('/api/spotify/playlists');
         if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
             if (res.status === 401) {
                 spotifyState.connected = false;
                 spotifyState.user = null;
                 spotifyState.playlists = [];
                 renderSpotifyAccountCard();
+            } else if (res.status === 403 && errData.error) {
+                showToast(errData.error);
             }
             return;
         }
@@ -3124,6 +3371,9 @@ function openReadingMode(bookId = null) {
         readingModeBookId = null;
     }
 
+    activeRmShelfTab = nightstand.length > 0 ? 'reading' : 'all';
+    const searchEl = document.getElementById('rm-book-search');
+    if (searchEl) searchEl.value = '';
     populateReadingModeSwitcher();
     renderReadingModeBook();
     initReadingModeMusic();
@@ -3132,15 +3382,19 @@ function openReadingMode(bookId = null) {
     const overlay = document.getElementById('reading-mode-overlay');
     overlay.classList.add('is-open');
     document.body.style.overflow = 'hidden';
+    requestReadingFullscreen();
+    syncReadingFullscreenUI();
 }
 
 function closeReadingMode() {
     if (!readingModeOpen) return;
     readingModeOpen = false;
+    closeBookDrawer();
     closeSoundDrawer();
     pauseReadingTimer();
     stopAmbientSound();
     clearTimeout(sessionControlsTimer);
+    exitReadingFullscreen();
     const overlay = document.getElementById('reading-mode-overlay');
     overlay.classList.remove('is-open', 'is-session-active', 'is-controls-revealed');
     document.body.style.overflow = '';
@@ -3163,29 +3417,31 @@ function revealSessionControlsTemporarily() {
     overlay.classList.add('is-controls-revealed');
     clearTimeout(sessionControlsTimer);
     sessionControlsTimer = setTimeout(() => {
-        if (readingTimerRunning && !soundDrawerOpen) {
+        if (readingTimerRunning && !soundDrawerOpen && !bookDrawerOpen) {
             overlay.classList.remove('is-controls-revealed');
         }
     }, 3200);
 }
 
 function populateReadingModeSwitcher() {
-    const select = document.getElementById('rm-book-select');
-    if (!select) return;
-    if (!library.length) {
-        select.innerHTML = '<option value="">No titles on shelf yet</option>';
-        select.disabled = true;
+    syncReadingModeShelfTabs();
+    renderReadingModeBookList();
+    updateReadingModeCycleRow();
+}
+
+function updateReadingModeCycleRow() {
+    const row = document.getElementById('rm-cycle-row');
+    const indexEl = document.getElementById('rm-cycle-index');
+    if (!row || !indexEl) return;
+
+    const list = getReadingModeCycleBooks();
+    if (list.length <= 1) {
+        row.classList.add('hidden');
         return;
     }
-    select.disabled = false;
-    const sorted = [...library].sort((a, b) => {
-        const score = s => (s === 'reading' ? 0 : s === 'tbr' ? 1 : 2);
-        return score(a.status) - score(b.status) || b.id - a.id;
-    });
-    select.innerHTML = sorted.map(b => {
-        const shelfTag = b.status === 'reading' ? 'Nightstand' : b.status === 'tbr' ? 'TBR' : b.status === 'read' ? 'Read' : 'Graveyard';
-        return `<option value="${b.id}" ${b.id === readingModeBookId ? 'selected' : ''}>${escapeHtml(b.title)} (${shelfTag})</option>`;
-    }).join('');
+    row.classList.remove('hidden');
+    const idx = Math.max(0, list.findIndex(b => b.id === readingModeBookId));
+    indexEl.textContent = `${idx + 1} / ${list.length}`;
 }
 
 function selectReadingModeBook(val) {
@@ -3193,6 +3449,8 @@ function selectReadingModeBook(val) {
     if (!Number.isFinite(id)) return;
     readingModeBookId = id;
     renderReadingModeBook();
+    populateReadingModeSwitcher();
+    closeBookDrawer();
 }
 
 function renderReadingModeBook() {
@@ -3255,6 +3513,7 @@ function renderReadingModeBook() {
     openLink.href = safeShopUrl;
     openLink.classList.remove('hidden');
     finishBtn.classList.toggle('hidden', book.status === 'read');
+    updateReadingModeCycleRow();
 }
 
 function adjustReadingModeProgress(delta) {
@@ -3298,6 +3557,7 @@ function toggleReadingTimer() {
         return;
     }
     readingTimerRunning = true;
+    closeBookDrawer();
     closeSoundDrawer();
     const overlay = document.getElementById('reading-mode-overlay');
     overlay?.classList.add('is-session-active');

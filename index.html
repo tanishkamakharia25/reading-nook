@@ -129,6 +129,11 @@
             </div>
         </section>
 
+        <!-- Current-Year Format Distribution (Recharts) -->
+        <section id="format-distribution-section" class="format-chart-section" aria-label="Format distribution read this year">
+            <div id="format-distribution-root"></div>
+        </section>
+
         <!-- Two-Column Workspace -->
         <div class="workspace-grid">
             <!-- Left Column: Add Title Composer + Genre Index -->
@@ -714,13 +719,22 @@
         </div>
     </div>
 
-    <!-- Full-Screen Serene Reading Sanctuary -->
+    <!-- Full-Screen Zero-Scroll Serene Reading Sanctuary -->
     <div id="reading-mode-overlay" class="reading-mode-overlay" data-rm-theme="paper" role="dialog" aria-modal="true" aria-label="Reading Mode">
         <div class="rm-ambient-glow" aria-hidden="true"></div>
 
-        <!-- Minimal Top Chrome (fades away automatically once a session starts) -->
+        <!-- Minimal Top Chrome (dissolves automatically once a session starts) -->
         <header class="rm-topbar">
-            <span class="rm-wordmark">the reading nook.</span>
+            <div class="rm-top-left">
+                <span class="rm-wordmark">the reading nook.</span>
+                <button type="button" class="rm-ghost-btn" id="rm-book-drawer-trigger" onclick="toggleBookDrawer()" aria-expanded="false" aria-controls="rm-book-drawer">
+                    <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M4.5 4.5H11C12.38 4.5 13.5 5.62 13.5 7V15.5H6C5.17 15.5 4.5 14.83 4.5 14V4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                        <path d="M13.5 6.5H15.5V15.5H13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>Switch book</span>
+                </button>
+            </div>
 
             <div class="rm-theme-bar" role="group" aria-label="Atmosphere">
                 <button type="button" class="rm-theme-btn active" data-rm-theme-btn="paper" onclick="setReadingModeTheme('paper')">Paper</button>
@@ -738,68 +752,127 @@
                     </svg>
                     <span id="rm-sound-trigger-label">Sound</span>
                 </button>
+                <button type="button" class="rm-ghost-btn" id="rm-fullscreen-btn" onclick="toggleReadingFullscreen()" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">
+                    <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M4.5 8V4.5H8M12 4.5H15.5V8M15.5 12V15.5H12M8 15.5H4.5V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span id="rm-fullscreen-label">Fullscreen</span>
+                </button>
                 <button type="button" class="rm-ghost-btn" onclick="closeReadingMode()">Exit</button>
             </div>
         </header>
 
-        <!-- Single-Column Centered Reading Focus -->
+        <!-- Zero-Scroll Editorial Spread -->
         <main class="rm-sanctuary" onclick="revealSessionControlsTemporarily()">
-            <div class="rm-book-switcher-row">
-                <select id="rm-book-select" class="rm-book-select" aria-label="Choose a title to read" onchange="selectReadingModeBook(this.value)"></select>
-            </div>
+            <div class="rm-spread">
+                <!-- Left Column: Cover Art + Quick Prev/Next Cycle -->
+                <div class="rm-cover-column">
+                    <div class="rm-cover-stage" id="rm-cover-stage" onclick="handleCoverStageClick(event)" role="button" tabindex="0" title="Switch book" aria-label="Open book switcher"></div>
 
-            <div class="rm-centerpiece">
-                <div class="rm-cover-stage" id="rm-cover-stage"></div>
-
-                <div class="rm-book-heading">
-                    <div class="rm-book-kicker" id="rm-book-kicker">Novel</div>
-                    <h2 class="rm-book-title" id="rm-book-title">Pick a story to settle in</h2>
-                    <p class="rm-book-author" id="rm-book-author">Choose a title from your Nightstand to begin.</p>
-                </div>
-
-                <!-- Contextual Part / Chapter Controls (hidden for standalone novels) -->
-                <div class="rm-progress-strip hidden" id="rm-progress-panel">
-                    <span class="rm-progress-text mono-num" id="rm-progress-text">Ch. 1</span>
-                    <span class="rm-strip-sep" aria-hidden="true">·</span>
-                    <button type="button" class="rm-inline-step" onclick="adjustReadingModeProgress(-1)" aria-label="Previous">−1</button>
-                    <button type="button" class="rm-inline-step rm-inline-step-accent" id="rm-step-plus-btn" onclick="adjustReadingModeProgress(1)">+1 ch</button>
-                    <button type="button" class="rm-link-btn" onclick="openReadingModeProgressEdit()">Edit</button>
-                </div>
-
-                <!-- Calm Breathing Timer -->
-                <div class="rm-timer-block">
-                    <span class="rm-timer-display mono-num" id="rm-timer-display">00:00</span>
-
-                    <div class="rm-timer-presets" role="group" aria-label="Session length">
-                        <button type="button" class="rm-preset-btn active" data-timer-mode="0" onclick="setReadingTimerPreset(0)">Open</button>
-                        <button type="button" class="rm-preset-btn" data-timer-mode="25" onclick="setReadingTimerPreset(25)">25 min</button>
-                        <button type="button" class="rm-preset-btn" data-timer-mode="45" onclick="setReadingTimerPreset(45)">45 min</button>
-                    </div>
-
-                    <div class="rm-timer-controls">
-                        <button type="button" class="rm-primary-btn" id="rm-timer-toggle-btn" onclick="toggleReadingTimer()">Begin Session</button>
-                        <button type="button" class="rm-text-btn" id="rm-timer-reset-btn" onclick="resetReadingTimer()">Reset</button>
+                    <div class="rm-cycle-row" id="rm-cycle-row">
+                        <button type="button" class="rm-cycle-btn" id="rm-prev-book-btn" onclick="cycleReadingModeBook(-1)" aria-label="Previous title" title="Previous title">
+                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <path d="M12.25 5.5L7.75 10L12.25 14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </button>
+                        <button type="button" class="rm-cycle-index mono-num" id="rm-cycle-index" onclick="toggleBookDrawer()">1 / 1</button>
+                        <button type="button" class="rm-cycle-btn" id="rm-next-book-btn" onclick="cycleReadingModeBook(1)" aria-label="Next title" title="Next title">
+                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <path d="M7.75 5.5L12.25 10L7.75 14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </button>
                     </div>
                 </div>
 
-                <!-- Quiet Secondary Book Actions (hidden while session is running) -->
-                <div class="rm-secondary-links" id="rm-book-links">
-                    <a id="rm-open-link" href="#" target="_blank" rel="noopener noreferrer" class="rm-text-btn hidden">Open reading link</a>
-                    <button type="button" id="rm-finish-btn" class="rm-text-btn hidden" onclick="finishFromReadingMode()">Finish &amp; rate</button>
+                <!-- Right Column: Editorial Typography, Inline Progress & Calm Timer -->
+                <div class="rm-detail-column">
+                    <div class="rm-book-heading">
+                        <div class="rm-book-kicker" id="rm-book-kicker">Novel</div>
+                        <h2 class="rm-book-title" id="rm-book-title">Pick a story to settle in</h2>
+                        <p class="rm-book-author" id="rm-book-author">Choose a title from your Nightstand to begin.</p>
+                    </div>
+
+                    <!-- Contextual Part / Chapter Controls (hidden for standalone novels) -->
+                    <div class="rm-progress-strip hidden" id="rm-progress-panel">
+                        <span class="rm-progress-text mono-num" id="rm-progress-text">Ch. 1</span>
+                        <span class="rm-strip-sep" aria-hidden="true">·</span>
+                        <button type="button" class="rm-inline-step" onclick="adjustReadingModeProgress(-1)" aria-label="Previous">−1</button>
+                        <button type="button" class="rm-inline-step rm-inline-step-accent" id="rm-step-plus-btn" onclick="adjustReadingModeProgress(1)">+1 ch</button>
+                        <button type="button" class="rm-link-btn" onclick="openReadingModeProgressEdit()">Edit</button>
+                    </div>
+
+                    <div class="rm-divider" aria-hidden="true"></div>
+
+                    <!-- Calm Breathing Timer -->
+                    <div class="rm-timer-block">
+                        <div class="rm-timer-top">
+                            <span class="rm-timer-display mono-num" id="rm-timer-display">00:00</span>
+
+                            <div class="rm-timer-presets" role="group" aria-label="Session length">
+                                <button type="button" class="rm-preset-btn active" data-timer-mode="0" onclick="setReadingTimerPreset(0)">Open</button>
+                                <button type="button" class="rm-preset-btn" data-timer-mode="25" onclick="setReadingTimerPreset(25)">25 min</button>
+                                <button type="button" class="rm-preset-btn" data-timer-mode="45" onclick="setReadingTimerPreset(45)">45 min</button>
+                            </div>
+                        </div>
+
+                        <div class="rm-timer-controls">
+                            <button type="button" class="rm-primary-btn" id="rm-timer-toggle-btn" onclick="toggleReadingTimer()">Begin Session</button>
+                            <button type="button" class="rm-text-btn" id="rm-timer-reset-btn" onclick="resetReadingTimer()">Reset</button>
+                        </div>
+                    </div>
+
+                    <!-- Quiet Secondary Book Actions (fade away while session is running) -->
+                    <div class="rm-secondary-links" id="rm-book-links">
+                        <a id="rm-open-link" href="#" target="_blank" rel="noopener noreferrer" class="rm-text-btn hidden">Open reading link</a>
+                        <button type="button" id="rm-finish-btn" class="rm-text-btn hidden" onclick="finishFromReadingMode()">Finish &amp; rate</button>
+                    </div>
                 </div>
             </div>
         </main>
 
-        <!-- Minimal Floating Footer Status (shown quietly during active session) -->
+        <!-- Minimal Floating Footer Dock (shown quietly during active session) -->
         <div class="rm-session-dock" id="rm-session-dock">
+            <button type="button" class="rm-dock-btn" onclick="toggleBookDrawer()">Books</button>
+            <span class="rm-strip-sep" aria-hidden="true">·</span>
             <button type="button" class="rm-dock-btn" onclick="toggleSoundDrawer()" id="rm-dock-sound-btn">Sound</button>
             <span class="rm-strip-sep" aria-hidden="true">·</span>
             <button type="button" class="rm-dock-btn" onclick="toggleReadingTimer()" id="rm-dock-pause-btn">Pause</button>
             <span class="rm-strip-sep" aria-hidden="true">·</span>
+            <button type="button" class="rm-dock-btn" onclick="toggleReadingFullscreen()" id="rm-dock-fs-btn">Fullscreen</button>
+            <span class="rm-strip-sep" aria-hidden="true">·</span>
             <button type="button" class="rm-dock-btn" onclick="closeReadingMode()">Exit</button>
         </div>
 
-        <!-- Slide-Over Sound & Music Drawer (stays closed until clicked; music continues playing when closed) -->
+        <!-- Slide-Over Visual Book Switcher Drawer (Left Side) -->
+        <div class="rm-drawer-backdrop" id="rm-book-drawer-backdrop" onclick="closeBookDrawer()"></div>
+        <aside class="rm-book-drawer" id="rm-book-drawer" aria-label="Switch reading title" aria-hidden="true">
+            <div class="rm-drawer-head">
+                <h3 class="rm-music-title">Your Shelf</h3>
+                <button type="button" class="modal-close" onclick="closeBookDrawer()" aria-label="Close book switcher">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="rm-book-search-wrap">
+                <svg class="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <circle cx="9" cy="9" r="5.75" stroke="currentColor" stroke-width="1.6"/>
+                    <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+                <input type="search" id="rm-book-search" placeholder="Search titles or authors..." oninput="renderReadingModeBookList()" autocomplete="off">
+            </div>
+
+            <div class="rm-book-tabs" role="tablist" aria-label="Filter shelf">
+                <button type="button" role="tab" class="rm-music-tab active" data-rm-shelf-tab="reading" aria-selected="true" onclick="setReadingModeShelfTab('reading')">Nightstand</button>
+                <button type="button" role="tab" class="rm-music-tab" data-rm-shelf-tab="tbr" aria-selected="false" onclick="setReadingModeShelfTab('tbr')">TBR</button>
+                <button type="button" role="tab" class="rm-music-tab" data-rm-shelf-tab="all" aria-selected="false" onclick="setReadingModeShelfTab('all')">All</button>
+            </div>
+
+            <div class="rm-book-list" id="rm-book-list"></div>
+        </aside>
+
+        <!-- Slide-Over Sound & Music Drawer (Right Side; music continues playing when closed) -->
         <div class="rm-drawer-backdrop" id="rm-drawer-backdrop" onclick="closeSoundDrawer()"></div>
         <aside class="rm-sound-drawer" id="rm-sound-drawer" aria-label="Music and ambient sound" aria-hidden="true">
             <div class="rm-drawer-head">
@@ -934,6 +1007,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <script src="public/firebase-client.js"></script>
+    <script src="public/format-chart.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

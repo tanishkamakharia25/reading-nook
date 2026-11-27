@@ -214,6 +214,9 @@ function sanitizeBooks(input) {
       : `https://www.amazon.in/s?k=${encodeURIComponent(`${title} ${author}`)}`;
     const shopUrl = sanitizeHttpsUrl(item.shopUrl) || defaultLink;
 
+    const finishedNum = Number(item.finishedAt);
+    const finishedAt = Number.isFinite(finishedNum) && finishedNum > 946684800000 ? Math.floor(finishedNum) : null;
+
     cleaned.push({
       id,
       title,
@@ -229,6 +232,7 @@ function sanitizeBooks(input) {
       status,
       rating,
       note,
+      ...(finishedAt ? { finishedAt } : {}),
     });
   }
   return cleaned;
@@ -1065,7 +1069,7 @@ app.get('/api/spotify/auth-url', (_req, res) => {
     redirect_uri: cfg.redirectUri,
     scope: 'playlist-read-private playlist-read-collaborative user-library-read',
     state,
-    show_dialog: 'false',
+    show_dialog: 'true',
   });
 
   return res.json({
@@ -1143,6 +1147,12 @@ async function handleSpotifyCallback(req, res) {
       const meRes = await fetch('https://api.spotify.com/v1/me', {
         headers: { 'Authorization': `Bearer ${tokenData.access_token}` },
       });
+      if (meRes.status === 403) {
+        return renderPopupResult(
+          'SPOTIFY_OAUTH_ERROR',
+          'Spotify blocked this account because the Spotify app is still in Development Mode. Request Extended Quota Mode (or add users under User Management) in Spotify Developer Dashboard.'
+        );
+      }
       if (meRes.ok) {
         const me = await meRes.json();
         user = {
@@ -1218,6 +1228,12 @@ app.get('/api/spotify/playlists', async (req, res) => {
           embedUrl: `https://open.spotify.com/embed/playlist/${encodeURIComponent(p.id)}?utm_source=generator`,
         }));
       return res.json({ connected: true, user: active.session.user, playlists });
+    }
+
+    if (spRes.status === 403) {
+      return res.status(403).json({
+        error: 'Spotify is currently limiting sign-ins to Development Mode testers. Switch your Spotify app to Extended Quota Mode in Spotify Developer Dashboard so anyone can connect.',
+      });
     }
 
     if (!spRes.ok) {

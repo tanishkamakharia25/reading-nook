@@ -328,6 +328,8 @@ function subscribeUserBooks(uid, onBooks, onError) {
           status: data.status,
           rating: typeof data.rating === 'number' ? data.rating : 0,
           note: data.note || '',
+          createdAt: typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : null,
+          updatedAt: typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : null,
         };
       });
       onBooks(books);
