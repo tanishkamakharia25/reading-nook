@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>the reading nook.</title>
-    <meta name="description" content="A cozy personal reading tracker for managing your currently reading books, TBR list, completed reads, ratings, and shareable favorites.">
+    <meta name="description" content="A cozy personal reading tracker for novels, webnovels, light novels, manhwa, manhua, and manga with chapter progress, yearly goals, and rich genres.">
     <meta property="og:title" content="the reading nook.">
-    <meta property="og:description" content="A cozy personal reading tracker for managing your currently reading books, TBR list, completed reads, ratings, and shareable favorites.">
+    <meta property="og:description" content="A cozy personal reading tracker for novels, webnovels, light novels, manhwa, manhua, and manga with chapter progress, yearly goals, and rich genres.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -27,8 +27,13 @@
                 <a href="#section-dnf" class="nav-link" data-nav-shelf="dnf" onclick="jumpToShelf('dnf'); return false;">Graveyard</a>
             </nav>
 
-            <div class="top-actions">
-                <button type="button" class="btn-primary" onclick="shareShelf()">Share Favorites</button>
+            <div class="top-actions" id="auth-top-slot">
+                <button type="button" class="profile-trigger" id="profile-trigger-btn" onclick="openProfileModal()" title="Customize name and avatar" aria-label="Customize name and avatar">
+                    <span class="account-avatar" id="account-avatar" aria-hidden="true"></span>
+                    <span class="account-name" id="account-name">Reader</span>
+                </button>
+                <button type="button" class="btn-primary btn-compact" id="open-login-btn" onclick="openAuthModal('login')">Sign In</button>
+                <button type="button" class="btn-subtle btn-compact hidden" id="signout-btn" onclick="handleLogout()">Sign Out</button>
             </div>
         </div>
     </header>
@@ -37,7 +42,7 @@
         <!-- Editorial Overview Strip -->
         <section class="overview-strip" aria-label="Reading progress">
             <div class="overview-copy">
-                <h1 class="page-headline">Your quiet shelf, curated by mood.</h1>
+                <h1 class="page-headline">Every novel, manhwa, and story in one quiet shelf.</h1>
                 <div class="progress-meta">
                     <span id="progress-label">0 of 0 books finished</span>
                     <span class="meta-sep" aria-hidden="true">·</span>
@@ -48,64 +53,157 @@
                 </div>
             </div>
 
-            <div class="metrics-row" aria-label="Library statistics">
-                <div class="metric-item">
-                    <span class="metric-value mono-num" id="stat-tbr">0</span>
-                    <span class="metric-label">In TBR</span>
+            <div class="overview-right">
+                <div class="overview-controls">
+                    <button type="button" class="btn-primary btn-compact" onclick="openReadingMode()">
+                        <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                            <path d="M3.5 5.2C5.4 4.4 7.7 4.4 10 5.6C12.3 4.4 14.6 4.4 16.5 5.2V15.3C14.6 14.5 12.3 14.5 10 15.7C7.7 14.5 5.4 14.5 3.5 15.3V5.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                            <path d="M10 5.6V15.7" stroke="currentColor" stroke-width="1.5"/>
+                        </svg>
+                        <span>Reading Mode</span>
+                    </button>
+                    <button type="button" class="btn-secondary btn-compact" onclick="shareShelf()">Share Favorites</button>
+                    <div class="theme-switch" role="group" aria-label="Color theme">
+                        <button type="button" class="theme-switch-btn active" id="theme-btn-light" onclick="setTheme('light')" aria-pressed="true">
+                            <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6"/>
+                                <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                            </svg>
+                            <span>Light</span>
+                        </button>
+                        <button type="button" class="theme-switch-btn" id="theme-btn-dark" onclick="setTheme('dark')" aria-pressed="false">
+                            <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <path d="M16.2 12.2A6.5 6.5 0 0 1 7.8 3.8a6.5 6.5 0 1 0 8.4 8.4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                            </svg>
+                            <span>Dark</span>
+                        </button>
+                    </div>
                 </div>
-                <div class="metric-divider" aria-hidden="true"></div>
-                <div class="metric-item">
-                    <span class="metric-value mono-num" id="stat-reading">0</span>
-                    <span class="metric-label">Reading</span>
-                </div>
-                <div class="metric-divider" aria-hidden="true"></div>
-                <div class="metric-item">
-                    <span class="metric-value mono-num" id="stat-total">0</span>
-                    <span class="metric-label">Finished</span>
-                </div>
-                <div class="metric-divider" aria-hidden="true"></div>
-                <div class="metric-item">
-                    <span class="metric-value mono-num" id="stat-avg">—</span>
-                    <span class="metric-label">Avg Vibe</span>
+
+                <div class="stats-with-goal">
+                    <div class="metrics-row" aria-label="Library statistics">
+                        <div class="metric-item">
+                            <span class="metric-value mono-num" id="stat-tbr">0</span>
+                            <span class="metric-label">In TBR</span>
+                        </div>
+                        <div class="metric-divider" aria-hidden="true"></div>
+                        <div class="metric-item">
+                            <span class="metric-value mono-num" id="stat-reading">0</span>
+                            <span class="metric-label">Reading</span>
+                        </div>
+                        <div class="metric-divider" aria-hidden="true"></div>
+                        <div class="metric-item">
+                            <span class="metric-value mono-num" id="stat-total">0</span>
+                            <span class="metric-label">Finished</span>
+                        </div>
+                        <div class="metric-divider" aria-hidden="true"></div>
+                        <div class="metric-item">
+                            <span class="metric-value mono-num" id="stat-avg">—</span>
+                            <span class="metric-label">Avg Vibe</span>
+                        </div>
+                    </div>
+
+                    <div class="metric-divider goal-divider" aria-hidden="true"></div>
+
+                    <button type="button" class="goal-ring-widget" id="goal-ring-btn" onclick="openGoalModal()" title="Set yearly reading goal" aria-label="Yearly reading goal: 0 of 12 books. Click to edit.">
+                        <span class="goal-ring-wrap" aria-hidden="true">
+                            <svg class="goal-ring-svg" viewBox="0 0 60 60">
+                                <defs>
+                                    <linearGradient id="goal-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                        <stop offset="0%" stop-color="var(--swatch-tbr)"/>
+                                        <stop offset="50%" stop-color="var(--swatch-reading)"/>
+                                        <stop offset="100%" stop-color="var(--accent)"/>
+                                    </linearGradient>
+                                </defs>
+                                <circle class="goal-ring-track" cx="30" cy="30" r="24"/>
+                                <circle class="goal-ring-progress" id="goal-ring-progress" cx="30" cy="30" r="24"/>
+                            </svg>
+                            <span class="goal-ring-pct mono-num" id="goal-ring-pct">0%</span>
+                        </span>
+                        <span class="goal-ring-info">
+                            <span class="goal-ring-count mono-num" id="goal-ring-count">0 / 12</span>
+                            <span class="goal-ring-label" id="goal-ring-label">Yearly Goal · Edit</span>
+                        </span>
+                    </button>
                 </div>
             </div>
         </section>
 
         <!-- Two-Column Workspace -->
         <div class="workspace-grid">
-            <!-- Left Column: Add Book Composer + Genre Index -->
+            <!-- Left Column: Add Title Composer + Genre Index -->
             <aside class="composer-column">
                 <section class="panel composer-panel" aria-labelledby="add-book-heading">
                     <div class="panel-header">
-                        <h2 id="add-book-heading" class="panel-title">Add a book</h2>
-                        <span class="panel-hint">Auto-fetches cover</span>
+                        <h2 id="add-book-heading" class="panel-title">Add to shelf</h2>
                     </div>
 
                     <form id="add-book-form" class="composer-form" onsubmit="handleAddBook(event)">
                         <div class="field-group">
-                            <label for="title" class="field-label">Book title</label>
-                            <input type="text" id="title" placeholder="e.g. Piranesi" autocomplete="off" required>
+                            <label for="title" class="field-label">Title</label>
+                            <input type="text" id="title" placeholder="Piranesi, Omniscient Reader..." autocomplete="off" required maxlength="180">
                         </div>
 
                         <div class="field-group">
-                            <label for="author" class="field-label">Author</label>
-                            <input type="text" id="author" placeholder="Optional" autocomplete="off">
+                            <label for="author" class="field-label">Author or creator</label>
+                            <input type="text" id="author" placeholder="Leave blank to look up automatically" autocomplete="off" maxlength="120">
                         </div>
 
-                        <div class="field-group">
-                            <label for="initial-status" class="field-label">Place on shelf</label>
-                            <select id="initial-status">
-                                <option value="tbr">TBR</option>
-                                <option value="reading">On the Nightstand</option>
+                        <div class="field-row-2">
+                            <div class="field-group">
+                                <label for="book-format" class="field-label">Format</label>
+                                <select id="book-format" onchange="handleComposerFormatChange()">
+                                    <option value="novel">Novel</option>
+                                    <option value="manhwa">Manhwa</option>
+                                    <option value="manhua">Manhua</option>
+                                    <option value="manga">Manga</option>
+                                    <option value="webnovel">Webnovel</option>
+                                    <option value="light-novel">Light Novel</option>
+                                </select>
+                            </div>
+
+                            <div class="field-group">
+                                <label for="initial-status" class="field-label">Shelf</label>
+                                <select id="initial-status">
+                                    <option value="tbr">TBR</option>
+                                    <option value="reading">On the Nightstand</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="composer-series-group" class="series-toggle-row">
+                            <label class="series-checkbox-label">
+                                <input type="checkbox" id="novel-is-series">
+                                <span>Multi-book series</span>
+                            </label>
+                        </div>
+
+                        <div id="composer-release-group" class="field-group hidden">
+                            <label for="release-status" class="field-label">Release status</label>
+                            <select id="release-status">
+                                <option value="ongoing">Ongoing</option>
+                                <option value="completed">Completed</option>
+                                <option value="hiatus">Hiatus</option>
                             </select>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="custom-url" class="field-label">Where you read it</label>
+                            <input type="url" id="custom-url" placeholder="Optional link (Webtoon, Tapas, Goodreads...)" autocomplete="off" maxlength="500">
                         </div>
 
                         <div class="field-group">
                             <div class="field-label-row">
                                 <span class="field-label">Genres</span>
-                                <span class="field-sub" id="genre-selected-count">Optional</span>
+                                <span class="field-sub" id="genre-selected-count">Optional · up to 6</span>
                             </div>
-                            <div id="genre-selector" role="group" aria-label="Select book genres">
+                            <div class="genre-cat-tabs" role="tablist" aria-label="Genre categories" id="composer-genre-tabs">
+                                <button type="button" role="tab" class="genre-cat-btn active" data-genre-cat="all" aria-selected="true" onclick="selectComposerGenreCategory('all')">All</button>
+                                <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="fiction" aria-selected="false" onclick="selectComposerGenreCategory('fiction')">Fiction</button>
+                                <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="speculative" aria-selected="false" onclick="selectComposerGenreCategory('speculative')">Fantasy &amp; Action</button>
+                                <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="romance" aria-selected="false" onclick="selectComposerGenreCategory('romance')">Romance &amp; Life</button>
+                            </div>
+                            <div id="genre-selector" role="group" aria-label="Select genres">
                                 <div id="checkbox-list" class="genre-grid"></div>
                             </div>
                         </div>
@@ -116,8 +214,14 @@
 
                 <section class="genre-index-section" aria-labelledby="genre-index-heading">
                     <div class="genre-index-header">
-                        <h2 id="genre-index-heading" class="index-title">Filter by genre</h2>
+                        <h2 id="genre-index-heading" class="index-title">Explore by genre</h2>
                         <button type="button" id="clear-genre-btn" class="text-action hidden" onclick="clearGenreFilter()">Show all</button>
+                    </div>
+                    <div class="genre-cat-tabs genre-index-tabs" role="tablist" aria-label="Filter genre index">
+                        <button type="button" role="tab" class="genre-cat-btn active" data-legend-cat="all" aria-selected="true" onclick="selectLegendGenreCategory('all')">All</button>
+                        <button type="button" role="tab" class="genre-cat-btn" data-legend-cat="fiction" aria-selected="false" onclick="selectLegendGenreCategory('fiction')">Fiction</button>
+                        <button type="button" role="tab" class="genre-cat-btn" data-legend-cat="speculative" aria-selected="false" onclick="selectLegendGenreCategory('speculative')">Action</button>
+                        <button type="button" role="tab" class="genre-cat-btn" data-legend-cat="romance" aria-selected="false" onclick="selectLegendGenreCategory('romance')">Romance</button>
                     </div>
                     <div class="genre-legend" id="legend"></div>
                 </section>
@@ -131,26 +235,26 @@
                             <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.6"/>
                             <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                         </svg>
-                        <input type="text" id="search-bar" placeholder="Search title, author, or genre..." oninput="updateUI()">
+                        <input type="text" id="search-bar" placeholder="Search title, creator, format, or genre..." oninput="updateUI()">
                     </div>
 
                     <div class="toolbar-controls">
-                        <select id="sort-by" aria-label="Sort books" onchange="updateUI()">
+                        <select id="format-filter" aria-label="Filter by format" onchange="handleFormatFilterChange()">
+                            <option value="all">All formats</option>
+                            <option value="novel">Novels</option>
+                            <option value="manhwa">Manhwa</option>
+                            <option value="manhua">Manhua</option>
+                            <option value="manga">Manga</option>
+                            <option value="webnovel">Webnovels</option>
+                            <option value="light-novel">Light Novels</option>
+                        </select>
+
+                        <select id="sort-by" aria-label="Sort titles" onchange="updateUI()">
                             <option value="date">Latest added</option>
                             <option value="title">Title A–Z</option>
                             <option value="rating">Top rated</option>
+                            <option value="progress">Most progress</option>
                         </select>
-
-                        <button type="button" class="btn-subtle icon-btn" id="theme-toggle" onclick="toggleDarkMode()" aria-label="Toggle color theme" title="Toggle light or dark mode">
-                            <svg id="theme-icon-sun" class="btn-svg hidden" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                                <circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6"/>
-                                <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                            </svg>
-                            <svg id="theme-icon-moon" class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                                <path d="M16.2 12.2A6.5 6.5 0 0 1 7.8 3.8a6.5 6.5 0 1 0 8.4 8.4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                            </svg>
-                            <span id="theme-label">Dark</span>
-                        </button>
 
                         <button type="button" class="btn-subtle btn-danger-subtle" onclick="requestClearAll()" title="Clear entire library">Clear</button>
                     </div>
@@ -171,8 +275,8 @@
                 <!-- Welcome Empty Prompt (shown only when entire library is empty) -->
                 <div id="empty-library-banner" class="empty-library-banner hidden">
                     <div class="empty-banner-copy">
-                        <h3 class="empty-banner-title">Your shelves are waiting for their first spine.</h3>
-                        <p class="empty-banner-text">Add a title on the left to start tracking, or load a small starter stack to explore the layout.</p>
+                        <h3 class="empty-banner-title">A quiet shelf, waiting for its first spine.</h3>
+                        <p class="empty-banner-text">Tuck in a favorite title from the sidebar, or start with a handful of sample reads.</p>
                     </div>
                     <button type="button" class="btn-secondary" onclick="loadSampleBooks()">Load starter stack</button>
                 </div>
@@ -184,7 +288,6 @@
                             <span class="section-heading-group">
                                 <span class="shelf-swatch swatch-tbr" aria-hidden="true"></span>
                                 <span class="section-title">tbr.</span>
-                                <span class="section-subtitle">Want to read</span>
                                 <span class="section-count mono-num" id="count-tbr">0</span>
                             </span>
                             <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -199,7 +302,6 @@
                             <span class="section-heading-group">
                                 <span class="shelf-swatch swatch-reading" aria-hidden="true"></span>
                                 <span class="section-title">on the nightstand.</span>
-                                <span class="section-subtitle">Currently reading</span>
                                 <span class="section-count mono-num" id="count-reading">0</span>
                             </span>
                             <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -214,7 +316,6 @@
                             <span class="section-heading-group">
                                 <span class="shelf-swatch swatch-read" aria-hidden="true"></span>
                                 <span class="section-title">already read.</span>
-                                <span class="section-subtitle">Finished</span>
                                 <span class="section-count mono-num" id="count-read">0</span>
                             </span>
                             <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -229,7 +330,6 @@
                             <span class="section-heading-group">
                                 <span class="shelf-swatch swatch-dnf" aria-hidden="true"></span>
                                 <span class="section-title">the graveyard.</span>
-                                <span class="section-subtitle">Left in between</span>
                                 <span class="section-count mono-num" id="count-dnf">0</span>
                             </span>
                             <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -303,9 +403,537 @@
         </div>
     </div>
 
+    <!-- Auth Modal (Sign In / Create Account) -->
+    <div id="auth-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" onclick="handleOverlayClick(event, 'auth')">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="auth-modal-title" class="modal-title">Welcome back</h3>
+                <button type="button" class="modal-close" onclick="closeAuthModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="auth-modal-subtitle" class="modal-subtitle">Keep your shelves, ratings, and reading goals with you everywhere.</p>
+
+            <button type="button" id="google-login-btn" class="btn-google btn-full" onclick="handleGoogleLogin()">
+                <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.29v3.1A12 12 0 0 0 12 24Z"/>
+                    <path fill="#FBBC05" d="M5.29 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l4-3.1Z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6l4 3.1c.94-2.84 3.59-4.95 6.71-4.95Z"/>
+                </svg>
+                <span>Continue with Google</span>
+            </button>
+
+            <div class="auth-divider" aria-hidden="true"><span>or continue with email</span></div>
+
+            <div class="auth-mode-tabs" role="tablist" aria-label="Authentication mode">
+                <button type="button" role="tab" class="tab-btn active" id="auth-tab-login" onclick="switchAuthMode('login')" aria-selected="true">Sign In</button>
+                <button type="button" role="tab" class="tab-btn" id="auth-tab-register" onclick="switchAuthMode('register')" aria-selected="false">Create Account</button>
+            </div>
+
+            <div id="auth-error" class="auth-error hidden" role="alert"></div>
+
+            <form id="auth-form" class="composer-form" onsubmit="handleAuthSubmit(event)">
+                <div class="field-group hidden" id="auth-name-group">
+                    <label for="auth-name" class="field-label">Your name</label>
+                    <input type="text" id="auth-name" placeholder="e.g. Tanishka" autocomplete="name" maxlength="80">
+                </div>
+
+                <div class="field-group">
+                    <label for="auth-email" class="field-label">Email</label>
+                    <input type="email" id="auth-email" placeholder="you@example.com" autocomplete="email" required maxlength="160">
+                </div>
+
+                <div class="field-group">
+                    <label for="auth-password" class="field-label">Password</label>
+                    <input type="password" id="auth-password" placeholder="At least 8 characters" autocomplete="current-password" required minlength="8" maxlength="128">
+                </div>
+
+                <button type="submit" id="auth-submit-btn" class="btn-primary btn-full">Sign In</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Customize Profile Modal (Name & Cute Avatars) -->
+    <div id="profile-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" onclick="handleOverlayClick(event, 'profile')">
+        <div class="modal-card modal-profile">
+            <div class="modal-header">
+                <h3 id="profile-modal-title" class="modal-title">Customize your profile</h3>
+                <button type="button" class="modal-close" onclick="closeProfileModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="modal-subtitle">Give your shelf a name and a cozy little companion.</p>
+
+            <div class="profile-preview-row">
+                <div class="profile-preview-avatar" id="profile-preview-avatar" aria-hidden="true"></div>
+                <div class="profile-preview-meta">
+                    <div class="profile-preview-name" id="profile-preview-name">Reader</div>
+                    <div class="profile-preview-sub" id="profile-preview-sub">Saved to your reading nook</div>
+                </div>
+            </div>
+
+            <form id="profile-form" class="composer-form" onsubmit="handleProfileSubmit(event)">
+                <div class="field-group">
+                    <label for="profile-display-name" class="field-label">Display name</label>
+                    <input type="text" id="profile-display-name" placeholder="Your name..." autocomplete="name" required maxlength="80" oninput="updateProfilePreview()">
+                </div>
+
+                <div class="field-group">
+                    <span class="field-label">Choose an avatar</span>
+                    <div id="avatar-picker-grid" class="avatar-picker-grid" role="radiogroup" aria-label="Choose an avatar"></div>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn-subtle" onclick="closeProfileModal()">Cancel</button>
+                    <button type="submit" id="profile-save-btn" class="btn-primary">Save Profile</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Yearly Reading Goal Modal -->
+    <div id="goal-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="goal-modal-title" onclick="handleOverlayClick(event, 'goal')">
+        <div class="modal-card modal-compact">
+            <div class="modal-header">
+                <h3 id="goal-modal-title" class="modal-title">Yearly reading goal</h3>
+                <button type="button" class="modal-close" onclick="closeGoalModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="goal-modal-subtitle" class="modal-subtitle">Pick a pace that feels joyful — you can adjust it anytime.</p>
+
+            <form id="goal-form" class="composer-form" onsubmit="handleGoalSubmit(event)">
+                <div class="field-group">
+                    <span class="field-label">Quick presets</span>
+                    <div class="goal-presets" role="group" aria-label="Quick goal presets">
+                        <button type="button" class="goal-preset-btn mono-num" data-goal-preset="12" onclick="selectGoalPreset(12)">12</button>
+                        <button type="button" class="goal-preset-btn mono-num" data-goal-preset="24" onclick="selectGoalPreset(24)">24</button>
+                        <button type="button" class="goal-preset-btn mono-num" data-goal-preset="36" onclick="selectGoalPreset(36)">36</button>
+                        <button type="button" class="goal-preset-btn mono-num" data-goal-preset="52" onclick="selectGoalPreset(52)">52</button>
+                    </div>
+                </div>
+
+                <div class="field-group">
+                    <label for="goal-input" class="field-label">Books this year</label>
+                    <input type="number" id="goal-input" min="1" max="365" step="1" required oninput="updateGoalPreview()">
+                    <span id="goal-preview-text" class="goal-preview-text"></span>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn-subtle" onclick="closeGoalModal()">Cancel</button>
+                    <button type="submit" id="goal-save-btn" class="btn-primary">Save Goal</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Details Modal -->
+    <div id="edit-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title" onclick="handleOverlayClick(event, 'edit')">
+        <div class="modal-card modal-edit">
+            <div class="modal-header">
+                <h3 id="edit-modal-title" class="modal-title">Edit details</h3>
+                <button type="button" class="modal-close" onclick="closeEditModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="edit-book-subtitle" class="modal-subtitle"></p>
+
+            <form id="edit-book-form" class="composer-form" onsubmit="handleEditBookSubmit(event)">
+                <div class="field-row-2">
+                    <div class="field-group">
+                        <label for="edit-format" class="field-label">Format</label>
+                        <select id="edit-format" onchange="updateEditProgressVisibility()">
+                            <option value="novel">Novel</option>
+                            <option value="manhwa">Manhwa</option>
+                            <option value="manhua">Manhua</option>
+                            <option value="manga">Manga</option>
+                            <option value="webnovel">Webnovel</option>
+                            <option value="light-novel">Light Novel</option>
+                        </select>
+                    </div>
+
+                    <div class="field-group" id="edit-release-group">
+                        <label for="edit-release-status" class="field-label">Release status</label>
+                        <select id="edit-release-status">
+                            <option value="ongoing">Ongoing</option>
+                            <option value="completed">Completed</option>
+                            <option value="hiatus">Hiatus</option>
+                        </select>
+                    </div>
+
+                    <div class="field-group hidden" id="edit-series-group">
+                        <span class="field-label">Series</span>
+                        <label class="series-checkbox-label series-checkbox-box">
+                            <input type="checkbox" id="edit-is-series" onchange="updateEditProgressVisibility()">
+                            <span>Part of a series</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="field-row-2" id="edit-progress-fields">
+                    <div class="field-group">
+                        <label for="edit-progress-current" class="field-label" id="edit-progress-current-label">Current chapter</label>
+                        <input type="number" id="edit-progress-current" min="0" max="99999" step="1" placeholder="0">
+                    </div>
+
+                    <div class="field-group">
+                        <label for="edit-progress-total" class="field-label" id="edit-progress-total-label">Total chapters</label>
+                        <input type="number" id="edit-progress-total" min="0" max="99999" step="1" placeholder="Optional">
+                    </div>
+                </div>
+
+                <div class="field-group">
+                    <label for="edit-shop-url" class="field-label">Reading / info link</label>
+                    <input type="url" id="edit-shop-url" placeholder="https://..." maxlength="500">
+                </div>
+
+                <div class="field-group">
+                    <div class="field-label-row">
+                        <span class="field-label">Genres</span>
+                        <span class="field-sub" id="edit-genre-count">Select 1–6</span>
+                    </div>
+                    <div id="edit-genre-selector" class="edit-genre-selector" role="group" aria-label="Edit genres">
+                        <div id="edit-checkbox-list" class="genre-grid"></div>
+                    </div>
+                </div>
+
+                <div class="modal-actions modal-actions-split">
+                    <button type="button" class="btn-secondary btn-compact" onclick="openCoverPickerFromEdit()">Change Cover</button>
+                    <div class="modal-actions-right">
+                        <button type="button" class="btn-subtle" onclick="closeEditModal()">Cancel</button>
+                        <button type="submit" id="edit-save-btn" class="btn-primary">Save Changes</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Choose Cover Modal (Multi-source search, image URL, or device upload) -->
+    <div id="cover-picker-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cover-picker-title" onclick="handleOverlayClick(event, 'cover')">
+        <div class="modal-card modal-cover-picker">
+            <div class="modal-header">
+                <h3 id="cover-picker-title" class="modal-title">Choose a cover</h3>
+                <button type="button" class="modal-close" onclick="closeCoverPicker()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="cover-picker-subtitle" class="modal-subtitle"></p>
+
+            <div class="segmented-tabs cover-picker-tabs" role="tablist" aria-label="Cover source">
+                <button type="button" role="tab" class="tab-btn active" data-cover-tab="search" aria-selected="true" onclick="switchCoverPickerTab('search')">Browse Catalogs</button>
+                <button type="button" role="tab" class="tab-btn" data-cover-tab="url" aria-selected="false" onclick="switchCoverPickerTab('url')">Image Link</button>
+                <button type="button" role="tab" class="tab-btn" data-cover-tab="upload" aria-selected="false" onclick="switchCoverPickerTab('upload')">Upload Photo</button>
+            </div>
+
+            <!-- Tab 1: Visual Search across AniList, MangaDex, Apple Books, Open Library, Google Books -->
+            <div id="cover-panel-search" class="cover-panel">
+                <form class="cover-search-form" onsubmit="handleCoverSearchSubmit(event)">
+                    <input type="text" id="cover-search-input" placeholder="Try an alternate title, Korean/Japanese name, or author..." autocomplete="off" maxlength="180">
+                    <button type="submit" id="cover-search-btn" class="btn-primary btn-compact">Search</button>
+                </form>
+                <div id="cover-search-status" class="cover-search-status"></div>
+                <div id="cover-results-grid" class="cover-results-grid"></div>
+            </div>
+
+            <!-- Tab 2: Direct Image URL -->
+            <div id="cover-panel-url" class="cover-panel hidden">
+                <form class="composer-form" onsubmit="handleCoverUrlSubmit(event)">
+                    <div class="field-group">
+                        <label for="cover-url-input" class="field-label">Cover image address</label>
+                        <input type="url" id="cover-url-input" placeholder="https://..." autocomplete="off" maxlength="980" oninput="previewCoverUrlInput()">
+                    </div>
+                    <div class="cover-preview-stage" id="cover-url-preview">
+                        <span class="cover-preview-empty">Preview appears here once you enter an image link.</span>
+                    </div>
+                    <div class="modal-actions">
+                        <button type="button" class="btn-subtle" onclick="closeCoverPicker()">Cancel</button>
+                        <button type="submit" id="cover-url-save-btn" class="btn-primary">Use This Cover</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Tab 3: Upload from Device -->
+            <div id="cover-panel-upload" class="cover-panel hidden">
+                <div class="cover-upload-box">
+                    <input type="file" id="cover-file-input" accept="image/jpeg,image/png,image/webp" class="visually-hidden" onchange="handleCoverFileSelect(event)">
+                    <label for="cover-file-input" class="cover-upload-dropzone" id="cover-upload-dropzone">
+                        <span class="cover-upload-title">Choose a cover image from your device</span>
+                        <span class="cover-upload-meta">JPEG, PNG, or WebP · resized neatly for your shelf</span>
+                    </label>
+                    <div class="cover-preview-stage hidden" id="cover-upload-preview"></div>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="btn-subtle" onclick="closeCoverPicker()">Cancel</button>
+                    <button type="button" id="cover-upload-save-btn" class="btn-primary" disabled onclick="submitUploadedCover()">Save Cover</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ask-Later Progress Prompt (Series Part for Novels / Chapter for Manhwa, Manhua, etc.) -->
+    <div id="progress-prompt-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="progress-prompt-title" onclick="handleOverlayClick(event, 'progress')">
+        <div class="modal-card modal-compact">
+            <div class="modal-header">
+                <h3 id="progress-prompt-title" class="modal-title">Where are you starting?</h3>
+                <button type="button" class="modal-close" onclick="closeProgressPrompt()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="progress-prompt-subtitle" class="modal-subtitle"></p>
+
+            <form id="progress-prompt-form" class="composer-form" onsubmit="handleProgressPromptSubmit(event)">
+                <div class="field-row-2">
+                    <div class="field-group">
+                        <label for="prompt-current" class="field-label" id="prompt-current-label">Chapter</label>
+                        <input type="number" id="prompt-current" min="0" max="99999" step="1" placeholder="1">
+                    </div>
+                    <div class="field-group">
+                        <label for="prompt-total" class="field-label" id="prompt-total-label">Total (optional)</label>
+                        <input type="number" id="prompt-total" min="0" max="99999" step="1" placeholder="Optional">
+                    </div>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn-subtle" id="prompt-skip-btn" onclick="skipProgressPrompt()">Skip for now</button>
+                    <button type="submit" id="prompt-save-btn" class="btn-primary">Save</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Full-Screen Serene Reading Sanctuary -->
+    <div id="reading-mode-overlay" class="reading-mode-overlay" data-rm-theme="paper" role="dialog" aria-modal="true" aria-label="Reading Mode">
+        <div class="rm-ambient-glow" aria-hidden="true"></div>
+
+        <!-- Minimal Top Chrome (fades away automatically once a session starts) -->
+        <header class="rm-topbar">
+            <span class="rm-wordmark">the reading nook.</span>
+
+            <div class="rm-theme-bar" role="group" aria-label="Atmosphere">
+                <button type="button" class="rm-theme-btn active" data-rm-theme-btn="paper" onclick="setReadingModeTheme('paper')">Paper</button>
+                <button type="button" class="rm-theme-btn" data-rm-theme-btn="dusk" onclick="setReadingModeTheme('dusk')">Dusk</button>
+                <button type="button" class="rm-theme-btn" data-rm-theme-btn="midnight" onclick="setReadingModeTheme('midnight')">Midnight</button>
+                <button type="button" class="rm-theme-btn" data-rm-theme-btn="rainy" onclick="setReadingModeTheme('rainy')">Rainy</button>
+            </div>
+
+            <div class="rm-top-actions">
+                <button type="button" class="rm-ghost-btn" id="rm-sound-trigger" onclick="toggleSoundDrawer()" aria-expanded="false" aria-controls="rm-sound-drawer">
+                    <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M8.5 14.5V5.5L16 4V13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <circle cx="6.2" cy="14.7" r="2.2" stroke="currentColor" stroke-width="1.5"/>
+                        <circle cx="13.7" cy="13.2" r="2.2" stroke="currentColor" stroke-width="1.5"/>
+                    </svg>
+                    <span id="rm-sound-trigger-label">Sound</span>
+                </button>
+                <button type="button" class="rm-ghost-btn" onclick="closeReadingMode()">Exit</button>
+            </div>
+        </header>
+
+        <!-- Single-Column Centered Reading Focus -->
+        <main class="rm-sanctuary" onclick="revealSessionControlsTemporarily()">
+            <div class="rm-book-switcher-row">
+                <select id="rm-book-select" class="rm-book-select" aria-label="Choose a title to read" onchange="selectReadingModeBook(this.value)"></select>
+            </div>
+
+            <div class="rm-centerpiece">
+                <div class="rm-cover-stage" id="rm-cover-stage"></div>
+
+                <div class="rm-book-heading">
+                    <div class="rm-book-kicker" id="rm-book-kicker">Novel</div>
+                    <h2 class="rm-book-title" id="rm-book-title">Pick a story to settle in</h2>
+                    <p class="rm-book-author" id="rm-book-author">Choose a title from your Nightstand to begin.</p>
+                </div>
+
+                <!-- Contextual Part / Chapter Controls (hidden for standalone novels) -->
+                <div class="rm-progress-strip hidden" id="rm-progress-panel">
+                    <span class="rm-progress-text mono-num" id="rm-progress-text">Ch. 1</span>
+                    <span class="rm-strip-sep" aria-hidden="true">·</span>
+                    <button type="button" class="rm-inline-step" onclick="adjustReadingModeProgress(-1)" aria-label="Previous">−1</button>
+                    <button type="button" class="rm-inline-step rm-inline-step-accent" id="rm-step-plus-btn" onclick="adjustReadingModeProgress(1)">+1 ch</button>
+                    <button type="button" class="rm-link-btn" onclick="openReadingModeProgressEdit()">Edit</button>
+                </div>
+
+                <!-- Calm Breathing Timer -->
+                <div class="rm-timer-block">
+                    <span class="rm-timer-display mono-num" id="rm-timer-display">00:00</span>
+
+                    <div class="rm-timer-presets" role="group" aria-label="Session length">
+                        <button type="button" class="rm-preset-btn active" data-timer-mode="0" onclick="setReadingTimerPreset(0)">Open</button>
+                        <button type="button" class="rm-preset-btn" data-timer-mode="25" onclick="setReadingTimerPreset(25)">25 min</button>
+                        <button type="button" class="rm-preset-btn" data-timer-mode="45" onclick="setReadingTimerPreset(45)">45 min</button>
+                    </div>
+
+                    <div class="rm-timer-controls">
+                        <button type="button" class="rm-primary-btn" id="rm-timer-toggle-btn" onclick="toggleReadingTimer()">Begin Session</button>
+                        <button type="button" class="rm-text-btn" id="rm-timer-reset-btn" onclick="resetReadingTimer()">Reset</button>
+                    </div>
+                </div>
+
+                <!-- Quiet Secondary Book Actions (hidden while session is running) -->
+                <div class="rm-secondary-links" id="rm-book-links">
+                    <a id="rm-open-link" href="#" target="_blank" rel="noopener noreferrer" class="rm-text-btn hidden">Open reading link</a>
+                    <button type="button" id="rm-finish-btn" class="rm-text-btn hidden" onclick="finishFromReadingMode()">Finish &amp; rate</button>
+                </div>
+            </div>
+        </main>
+
+        <!-- Minimal Floating Footer Status (shown quietly during active session) -->
+        <div class="rm-session-dock" id="rm-session-dock">
+            <button type="button" class="rm-dock-btn" onclick="toggleSoundDrawer()" id="rm-dock-sound-btn">Sound</button>
+            <span class="rm-strip-sep" aria-hidden="true">·</span>
+            <button type="button" class="rm-dock-btn" onclick="toggleReadingTimer()" id="rm-dock-pause-btn">Pause</button>
+            <span class="rm-strip-sep" aria-hidden="true">·</span>
+            <button type="button" class="rm-dock-btn" onclick="closeReadingMode()">Exit</button>
+        </div>
+
+        <!-- Slide-Over Sound & Music Drawer (stays closed until clicked; music continues playing when closed) -->
+        <div class="rm-drawer-backdrop" id="rm-drawer-backdrop" onclick="closeSoundDrawer()"></div>
+        <aside class="rm-sound-drawer" id="rm-sound-drawer" aria-label="Music and ambient sound" aria-hidden="true">
+            <div class="rm-drawer-head">
+                <h3 class="rm-music-title">Sound &amp; Music</h3>
+                <button type="button" class="modal-close" onclick="closeSoundDrawer()" aria-label="Close sound drawer">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="rm-music-tabs" role="tablist" aria-label="Audio source">
+                <button type="button" role="tab" class="rm-music-tab active" data-music-tab="spotify" aria-selected="true" onclick="switchMusicTab('spotify')">Spotify</button>
+                <button type="button" role="tab" class="rm-music-tab" data-music-tab="apple" aria-selected="false" onclick="switchMusicTab('apple')">Apple Music</button>
+                <button type="button" role="tab" class="rm-music-tab" data-music-tab="ambient" aria-selected="false" onclick="switchMusicTab('ambient')">Ambient</button>
+            </div>
+
+            <!-- Spotify Tab -->
+            <div id="rm-panel-spotify" class="rm-music-panel">
+                <!-- Spotify Account Connect Card -->
+                <div class="rm-connect-card" id="rm-spotify-account-card">
+                    <div class="rm-connect-copy">
+                        <span class="rm-connect-title" id="rm-spotify-account-title">Your Spotify library</span>
+                        <span class="rm-connect-sub" id="rm-spotify-account-sub">Sign in once to browse and play your own playlists here.</span>
+                    </div>
+                    <div class="rm-connect-actions">
+                        <button type="button" class="rm-spotify-btn" id="rm-spotify-connect-btn" onclick="connectSpotifyAccount()">Connect Spotify</button>
+                        <button type="button" class="rm-text-btn hidden" id="rm-spotify-disconnect-btn" onclick="disconnectSpotifyAccount()">Disconnect</button>
+                    </div>
+                </div>
+
+                <!-- User's Own Spotify Playlists (populated once connected) -->
+                <div id="rm-spotify-user-section" class="rm-user-playlists-section hidden">
+                    <div class="rm-section-label">Your playlists</div>
+                    <div class="rm-user-playlist-grid" id="rm-spotify-user-list"></div>
+                </div>
+
+                <!-- Curated One-Tap Reading Playlists -->
+                <div class="rm-section-label">Curated for reading</div>
+                <div class="rm-playlist-list" id="rm-spotify-list"></div>
+
+                <!-- Embedded Spotify Player -->
+                <div class="rm-embed-shell">
+                    <iframe
+                        id="rm-spotify-iframe"
+                        class="rm-embed-frame"
+                        title="Spotify player"
+                        allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                        loading="lazy"
+                    ></iframe>
+                </div>
+
+                <details class="rm-link-disclosure">
+                    <summary>Load a specific Spotify link</summary>
+                    <form class="rm-custom-link-form" onsubmit="handleCustomSpotifyLink(event)">
+                        <input type="url" id="rm-spotify-input" placeholder="https://open.spotify.com/playlist/..." autocomplete="off">
+                        <button type="submit" class="rm-ghost-btn">Play</button>
+                    </form>
+                </details>
+            </div>
+
+            <!-- Apple Music Tab -->
+            <div id="rm-panel-apple" class="rm-music-panel hidden">
+                <div class="rm-connect-card" id="rm-apple-account-card">
+                    <div class="rm-connect-copy">
+                        <span class="rm-connect-title" id="rm-apple-account-title">Apple Music</span>
+                        <span class="rm-connect-sub" id="rm-apple-account-sub">Pick a curated reading mix below, or connect your library with MusicKit.</span>
+                    </div>
+                    <div class="rm-connect-actions">
+                        <button type="button" class="rm-apple-btn" id="rm-apple-connect-btn" onclick="connectAppleMusicAccount()">Connect Apple Music</button>
+                    </div>
+                </div>
+
+                <div id="rm-apple-user-section" class="rm-user-playlists-section hidden">
+                    <div class="rm-section-label">Your library</div>
+                    <div class="rm-user-playlist-grid" id="rm-apple-user-list"></div>
+                </div>
+
+                <div class="rm-section-label">Curated for reading</div>
+                <div class="rm-playlist-list" id="rm-apple-list"></div>
+
+                <div class="rm-embed-shell">
+                    <iframe
+                        id="rm-apple-iframe"
+                        class="rm-embed-frame rm-embed-apple"
+                        title="Apple Music player"
+                        allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write"
+                        sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"
+                        loading="lazy"
+                    ></iframe>
+                </div>
+
+                <details class="rm-link-disclosure">
+                    <summary>Load a specific Apple Music link</summary>
+                    <form class="rm-custom-link-form" onsubmit="handleCustomAppleLink(event)">
+                        <input type="url" id="rm-apple-input" placeholder="https://music.apple.com/..." autocomplete="off">
+                        <button type="submit" class="rm-ghost-btn">Play</button>
+                    </form>
+                </details>
+            </div>
+
+            <!-- Ambient Soundscapes Tab -->
+            <div id="rm-panel-ambient" class="rm-music-panel hidden">
+                <div class="rm-sound-grid">
+                    <button type="button" class="rm-sound-card" data-ambient="rain" onclick="toggleAmbientSound('rain')">
+                        <span class="rm-sound-name">Soft Rain</span>
+                        <span class="rm-sound-desc">Windowpane drizzle</span>
+                    </button>
+                    <button type="button" class="rm-sound-card" data-ambient="fireplace" onclick="toggleAmbientSound('fireplace')">
+                        <span class="rm-sound-name">Fireplace</span>
+                        <span class="rm-sound-desc">Warm hearth &amp; embers</span>
+                    </button>
+                    <button type="button" class="rm-sound-card" data-ambient="library" onclick="toggleAmbientSound('library')">
+                        <span class="rm-sound-name">Quiet Library</span>
+                        <span class="rm-sound-desc">Soft study hush</span>
+                    </button>
+                    <button type="button" class="rm-sound-card" data-ambient="breeze" onclick="toggleAmbientSound('breeze')">
+                        <span class="rm-sound-name">Evening Breeze</span>
+                        <span class="rm-sound-desc">Gentle rustling leaves</span>
+                    </button>
+                </div>
+                <div class="rm-volume-row">
+                    <label for="rm-ambient-volume" class="rm-micro-label">Volume</label>
+                    <input type="range" id="rm-ambient-volume" min="0" max="100" value="38" oninput="updateAmbientVolume(this.value)">
+                    <span id="rm-ambient-vol-val" class="mono-num rm-micro-label">38%</span>
+                </div>
+            </div>
+        </aside>
+    </div>
+
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+    <script src="public/firebase-client.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

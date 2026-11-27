@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Helpers
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidHttpsOrEmpty(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.+'));
+    }
+
+    function isValidAvatarId(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 32
+        && val in ['default', 'sleepy-cat', 'tea-bunny', 'bookish-fox', 'froggy-reader', 'cloud-bear', 'moon-owl'];
+    }
+
+    function isValidYearlyGoal(val) {
+      return val is int && val >= 1 && val <= 365;
+    }
+
+    function isValidFormat(val) {
+      return val is string
+        && val in ['novel', 'webnovel', 'light-novel', 'manhwa', 'manhua', 'manga'];
+    }
+
+    function isValidReleaseStatus(val) {
+      return val is string
+        && val in ['completed', 'ongoing', 'hiatus'];
+    }
+
+    function isValidProgressValue(val) {
+      return val is int && val >= 0 && val <= 99999;
+    }
+
+    // =========================================================================
+    // Validation Blueprint: UserProfile
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && isValidHttpsOrEmpty(data.photoURL, 500)
+        && isValidAvatarId(data.avatarId)
+        && isValidYearlyGoal(data.yearlyGoal)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Validation Blueprint: Book
+    // =========================================================================
+    function isValidBook(data, userId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'author', 'cover', 'shopUrl',
+          'genres', 'status', 'rating', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'author', 'format', 'isSeries', 'releaseStatus',
+          'progressCurrent', 'progressTotal', 'cover', 'shopUrl',
+          'genres', 'status', 'rating', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.id is int
+        && data.id >= 1
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 180
+        && data.author is string
+        && data.author.size() >= 1
+        && data.author.size() <= 120
+        && (!('format' in data) || isValidFormat(data.format))
+        && (!('isSeries' in data) || data.isSeries is bool)
+        && (!('releaseStatus' in data) || isValidReleaseStatus(data.releaseStatus))
+        && (!('progressCurrent' in data) || isValidProgressValue(data.progressCurrent))
+        && (!('progressTotal' in data) || isValidProgressValue(data.progressTotal))
+        && isValidHttpsOrEmpty(data.cover, 1000)
+        && data.shopUrl is string
+        && data.shopUrl.size() >= 9
+        && data.shopUrl.size() <= 500
+        && data.shopUrl.matches('^https://.+')
+        && data.genres is list
+        && data.genres.size() >= 1
+        && data.genres.size() <= 6
+        && data.genres[0] is string
+        && data.genres.hasOnly([
+          // Core Fiction & Moods
+          'Literary Fiction', 'Contemporary', 'Historical', 'Mystery',
+          'Thriller', 'Horror', 'Psychological', 'Non-Fiction',
+          // Speculative & Action
+          'Fantasy', 'Sci-Fi', 'Action', 'Supernatural', 'Dark Fantasy',
+          'Isekai / Regression', 'Murim / Martial Arts',
+          'Xianxia / Cultivation', 'System / LitRPG',
+          // Romance & Slice of Life
+          'Romance', 'Romantasy', 'Historical Romance',
+          'Slice of Life', 'Comedy', 'Drama', 'BL / GL',
+          // Legacy labels preserved for older saved books
+          'Fiction', 'Academic', 'Dark', 'Manhwa', 'Manhua'
+        ])
+        && data.status is string
+        && data.status in ['tbr', 'reading', 'read', 'dnf']
+        && data.rating is int
+        && data.rating >= 0
+        && data.rating <= 5
+        && data.note is string
+        && data.note.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isProfileUpdateAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    function isBookImmutablePreserved() {
+      return incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    function isShelfMoveAction() {
+      return isBookImmutablePreserved()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+    }
+
+    function isRateAndReviewAction() {
+      return isBookImmutablePreserved()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rating', 'note', 'updatedAt']);
+    }
+
+    function isCoverUpdateAction() {
+      return isBookImmutablePreserved()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['cover', 'updatedAt']);
+    }
+
+    function isBookProgressOrDetailsAction() {
+      return isBookImmutablePreserved()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'format', 'isSeries', 'releaseStatus',
+          'progressCurrent', 'progressTotal', 'genres', 'shopUrl', 'updatedAt'
+        ]);
+    }
+
+    // =========================================================================
+    // Collection: /users/{userId}
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && isProfileUpdateAction();
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // =======================================================================
+      // Subcollection: /users/{userId}/books/{bookId}
+      // =======================================================================
+      match /books/{bookId} {
+        allow get: if isValidId(userId)
+          && isValidId(bookId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidBook(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidBook(incoming(), userId)
+          && (
+            isShelfMoveAction()
+            || isRateAndReviewAction()
+            || isCoverUpdateAction()
+            || isBookProgressOrDetailsAction()
+          );
+
+        allow delete: if isValidId(userId)
+          && isValidId(bookId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

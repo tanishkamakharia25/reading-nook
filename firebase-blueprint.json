@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile record for an authenticated reading nook member.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Member display name shown in the top bar.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL or empty string.",
+          "maxLength": 500
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Selected cute avatar preset ID or default.",
+          "enum": ["default", "sleepy-cat", "tea-bunny", "bookish-fox", "froggy-reader", "cloud-bear", "moon-owl"]
+        },
+        "yearlyGoal": {
+          "type": "integer",
+          "description": "Personal yearly reading goal target (1 to 365 books)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "avatarId", "yearlyGoal", "createdAt", "updatedAt"]
+    },
+    "Book": {
+      "title": "Book",
+      "description": "A novel, webnovel, light novel, manhwa, manhua, or manga tracked on a member's reading shelves.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "Numeric book identifier used for ordering."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the shelf owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the book or comic.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "author": {
+          "type": "string",
+          "description": "Author or creator name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "format": {
+          "type": "string",
+          "description": "Reading medium/format.",
+          "enum": ["novel", "webnovel", "light-novel", "manhwa", "manhua", "manga"]
+        },
+        "isSeries": {
+          "type": "boolean",
+          "description": "Whether a novel belongs to a multi-part book series."
+        },
+        "releaseStatus": {
+          "type": "string",
+          "description": "Publication release state for serialized titles or completed works.",
+          "enum": ["completed", "ongoing", "hiatus"]
+        },
+        "progressCurrent": {
+          "type": "integer",
+          "description": "Current chapter (for manhwa/manhua/manga/webnovels) or book/part number (for series novels), 0 to 99999."
+        },
+        "progressTotal": {
+          "type": "integer",
+          "description": "Total chapters or total books in series if known (0 means unknown/ongoing), 0 to 99999."
+        },
+        "cover": {
+          "type": "string",
+          "description": "HTTPS cover image URL or empty string.",
+          "maxLength": 1000
+        },
+        "shopUrl": {
+          "type": "string",
+          "description": "HTTPS reading or storefront link for the title.",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "^https://.+"
+        },
+        "genres": {
+          "type": "array",
+          "description": "1 to 6 allowed genre labels across novels, manhwa, manhua, and manga."
+        },
+        "status": {
+          "type": "string",
+          "description": "Current reading shelf.",
+          "enum": ["tbr", "reading", "read", "dnf"]
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Rating from 0 (unrated) to 5."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional one-line reading reflection.",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the title was added."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the title was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "author",
+        "cover",
+        "shopUrl",
+        "genres",
+        "status",
+        "rating",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile document owned strictly by userId."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": {
+        "$ref": "#/entities/Book"
+      },
+      "description": "Personal book records belonging strictly to userId."
+    }
+  }
+}
