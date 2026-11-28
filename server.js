@@ -1300,9 +1300,19 @@ app.put('/api/books', requireAuth, (req, res) => {
 /* ==========================================================================
    Static Assets & SPA Fallback
    ========================================================================== */
-app.use(express.static(__dirname, { dotfiles: 'ignore' }));
+app.use(express.static(__dirname, {
+  dotfiles: 'ignore',
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('.js') || filePath.endsWith('.css') || filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  },
+}));
 
-app.get('*', (_req, res) => {
+app.get('*', (req, res) => {
+  if (req.path.startsWith('/api/') || req.path.startsWith('/public/') || /\.[a-z0-9]{2,5}$/i.test(req.path)) {
+    return res.status(404).send('Not Found');
+  }
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 

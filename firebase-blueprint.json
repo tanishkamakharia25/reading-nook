@@ -89,11 +89,11 @@
         },
         "progressCurrent": {
           "type": "integer",
-          "description": "Current chapter (for manhwa/manhua/manga/webnovels) or book/part number (for series novels), 0 to 99999."
+          "description": "Current chapter or series part, 0 to 99999."
         },
         "progressTotal": {
           "type": "integer",
-          "description": "Total chapters or total books in series if known (0 means unknown/ongoing), 0 to 99999."
+          "description": "Total chapters or total books in series if known, 0 to 99999."
         },
         "cover": {
           "type": "string",
@@ -111,19 +111,41 @@
           "type": "array",
           "description": "1 to 6 allowed genre labels across novels, manhwa, manhua, and manga."
         },
+        "tropes": {
+          "type": "array",
+          "description": "Optional 0 to 6 curated bookworm trope tags."
+        },
         "status": {
           "type": "string",
           "description": "Current reading shelf.",
           "enum": ["tbr", "reading", "read", "dnf"]
         },
         "rating": {
-          "type": "integer",
-          "description": "Rating from 0 (unrated) to 5."
+          "type": "number",
+          "description": "Rating from 0 (unrated) to 5 in 0.5 increments."
         },
         "note": {
           "type": "string",
           "description": "Optional one-line reading reflection.",
           "maxLength": 140
+        },
+        "startedDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD start date or empty string.",
+          "maxLength": 10
+        },
+        "finishedDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD finish date or empty string.",
+          "maxLength": 10
+        },
+        "rereadCount": {
+          "type": "integer",
+          "description": "Number of re-reads logged (0 to 99)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether this Read book is currently shared on the Community Shelf."
         },
         "createdAt": {
           "type": "string",
@@ -150,6 +172,204 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "A longer-form reading note or reflection attached to a specific book on a member's shelf.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique entry identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the journal owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "description": "Parent book document ID matching the path parameter.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "heading": {
+          "type": "string",
+          "description": "Optional short title or prompt heading for the entry.",
+          "maxLength": 120
+        },
+        "marker": {
+          "type": "string",
+          "description": "Optional reading location marker such as chapter, part, or page.",
+          "maxLength": 48
+        },
+        "body": {
+          "type": "string",
+          "description": "Longer-form reflection, quote, or reading notes.",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the journal entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the journal entry was last edited."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "bookId",
+        "heading",
+        "marker",
+        "body",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LoreEntry": {
+      "title": "LoreEntry",
+      "description": "A character, faction, place, or world-building cheatsheet entry attached to a specific book.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique lore entry identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "description": "Parent book document ID matching the path parameter.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Character, guild, place, or lore term name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "description": "Kind of glossary item.",
+          "enum": ["character", "faction", "place", "term"]
+        },
+        "role": {
+          "type": "string",
+          "description": "Short role, title, or affiliation.",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "description": "Relationships, traits, abilities, or hiatus reminders.",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "bookId",
+        "name",
+        "category",
+        "role",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MilestoneEntry": {
+      "title": "MilestoneEntry",
+      "description": "A celebrated reading achievement recorded under a specific book, such as hitting 50% progress, finishing Volume 1, or starting the final arc.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique milestone identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "description": "Parent book document ID matching the path parameter.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short achievement title (e.g., 'Hit 50% progress', 'Finished Volume 1').",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "achievedDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD date when the milestone was reached, or empty string.",
+          "maxLength": 10
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional brief celebratory reflection or chapter detail.",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "bookId",
+        "title",
+        "achievedDate",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -164,6 +384,24 @@
         "$ref": "#/entities/Book"
       },
       "description": "Personal book records belonging strictly to userId."
+    },
+    "/users/{userId}/books/{bookId}/journal/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/JournalEntry"
+      },
+      "description": "Private reading journal reflections belonging strictly to userId under a specific book."
+    },
+    "/users/{userId}/books/{bookId}/lore/{loreId}": {
+      "schema": {
+        "$ref": "#/entities/LoreEntry"
+      },
+      "description": "Private character and world-building cheatsheet entries belonging strictly to userId under a specific book."
+    },
+    "/users/{userId}/books/{bookId}/milestones/{milestoneId}": {
+      "schema": {
+        "$ref": "#/entities/MilestoneEntry"
+      },
+      "description": "Private reading achievements and milestones recorded under a specific book."
     }
   }
 }

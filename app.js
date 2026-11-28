@@ -62,12 +62,45 @@ const GENRE_COLORS = {
     'Manhua': '#DDD6FB'
 };
 
+const TROPE_CATALOG = [
+    'Found Family', 'Slow Burn', 'Enemies to Lovers', 'Friends to Lovers',
+    'Grumpy x Sunshine', 'Forced Proximity', 'Second Chance', 'Morally Grey',
+    'Unreliable Narrator', 'Chosen One', 'Political Intrigue', 'Time Loop',
+    'Academic Rivals', 'Overpowered MC', 'Revenge Arc', 'Cozy & Low-Stakes'
+];
+
+const BOOKISH_THEMES = {
+    light: { label: 'Light', swatch: '#B86B82', isDark: false },
+    parchment: { label: 'Warm Parchment', swatch: '#9E5338', isDark: false },
+    sage: { label: 'Sage Library', swatch: '#4B755D', isDark: false },
+    candlelight: { label: 'Candlelight', swatch: '#DDA15E', isDark: true },
+    dark: { label: 'Midnight', swatch: '#E4A3B6', isDark: true }
+};
+
+const SPINE_PALETTES = [
+    { bg: '#6C4B5E', ink: '#FBF7F4' },
+    { bg: '#3E5569', ink: '#F6F8FA' },
+    { bg: '#4E6655', ink: '#F6FAF6' },
+    { bg: '#8C5B46', ink: '#FCF8F2' },
+    { bg: '#564C6D', ink: '#F8F6FC' },
+    { bg: '#7A6847', ink: '#FCF9F0' },
+    { bg: '#475D63', ink: '#F4F9FA' },
+    { bg: '#844F5A', ink: '#FDF6F7' },
+    { bg: '#5A6146', ink: '#F9FAF3' },
+    { bg: '#5B463B', ink: '#FAF4EE' }
+];
+
 const RATING_LABELS = {
     5: 'Perfection',
+    4.5: 'Nearly flawless',
     4: 'Great',
+    3.5: 'Really enjoyed',
     3: 'Decent',
+    2.5: 'Mixed feelings',
     2: 'Not for me',
-    1: 'Disliked'
+    1.5: 'Struggled through',
+    1: 'Disliked',
+    0.5: 'Rough read'
 };
 
 const SAMPLE_BOOKS = [
@@ -165,10 +198,36 @@ const DEFAULT_YEARLY_GOAL = 12;
 const GOAL_RING_RADIUS = 24;
 const GOAL_RING_CIRCUMFERENCE = 2 * Math.PI * GOAL_RING_RADIUS;
 const READING_MODE_PREFS_KEY = 'nookReadingModePrefs';
+const JOURNAL_STORAGE_KEY = 'nookBookJournals';
+const LORE_STORAGE_KEY = 'nookBookLore';
+const MILESTONES_STORAGE_KEY = 'nookBookMilestones';
+const READ_VIEW_KEY = 'nookReadShelfView';
 
 let library = loadLibrary();
 let currentBookId = null;
 let editingBookId = null;
+let journalBookId = null;
+let activeNotebookTab = 'journal';
+let journalEntries = [];
+let journalLoading = false;
+let editingJournalEntryId = null;
+let pendingDeleteJournalEntryId = null;
+let unsubscribeBookJournal = null;
+let loreEntries = [];
+let loreLoading = false;
+let editingLoreEntryId = null;
+let pendingDeleteLoreEntryId = null;
+let activeLoreCategory = 'all';
+let unsubscribeBookLore = null;
+let bookMilestones = [];
+let milestonesLoading = false;
+let freshlyCelebratedMilestoneId = null;
+let milestoneCelebrateTimer = null;
+let pendingDeleteMilestoneId = null;
+let unsubscribeBookMilestones = null;
+let readShelfView = localStorage.getItem(READ_VIEW_KEY) === 'spines' ? 'spines' : 'cards';
+let tbrJarCurrentPick = null;
+let tbrJarTimer = null;
 let coverPickerBookId = null;
 let coverPickerTab = 'search';
 let pendingCoverUploadDataUrl = null;
@@ -396,31 +455,76 @@ function showToast(message) {
 }
 
 /* ==========================================================================
-   Theme Management
+   Bookish Theme Management (5 Curated Themes)
    ========================================================================== */
+let currentTheme = 'light';
+
+function isDarkThemeActive() {
+    return Boolean(BOOKISH_THEMES[currentTheme]?.isDark);
+}
+
 function applyTheme(theme) {
-    const isDark = theme === 'dark';
-    document.body.classList.toggle('dark-mode', isDark);
-    const lightBtn = document.getElementById('theme-btn-light');
-    const darkBtn = document.getElementById('theme-btn-dark');
-    if (lightBtn && darkBtn) {
-        lightBtn.classList.toggle('active', !isDark);
-        lightBtn.setAttribute('aria-pressed', String(!isDark));
-        darkBtn.classList.toggle('active', isDark);
-        darkBtn.setAttribute('aria-pressed', String(isDark));
+    const normalized = BOOKISH_THEMES[theme] ? theme : 'light';
+    currentTheme = normalized;
+    document.body.classList.remove('dark-mode', 'theme-parchment', 'theme-sage', 'theme-candlelight');
+    if (normalized === 'dark') {
+        document.body.classList.add('dark-mode');
+    } else if (normalized === 'parchment') {
+        document.body.classList.add('theme-parchment');
+    } else if (normalized === 'sage') {
+        document.body.classList.add('theme-sage');
+    } else if (normalized === 'candlelight') {
+        document.body.classList.add('theme-candlelight');
     }
+
+    const meta = BOOKISH_THEMES[normalized];
+    const labelEl = document.getElementById('theme-trigger-label');
+    const swatchEl = document.getElementById('theme-trigger-swatch');
+    if (labelEl) labelEl.textContent = meta.label;
+    if (swatchEl) swatchEl.style.background = meta.swatch;
+
+    document.querySelectorAll('[data-theme-opt]').forEach(btn => {
+        const active = btn.dataset.themeOpt === normalized;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+    });
+
     renderFormatDistributionChart();
 }
 
 function setTheme(theme) {
-    const normalized = theme === 'dark' ? 'dark' : 'light';
+    const normalized = BOOKISH_THEMES[theme] ? theme : 'light';
     localStorage.setItem(THEME_KEY, normalized);
     applyTheme(normalized);
+    closeThemeMenu();
+}
+
+function toggleThemeMenu(event) {
+    if (event) event.stopPropagation();
+    const popover = document.getElementById('theme-popover');
+    const btn = document.getElementById('theme-menu-btn');
+    if (!popover) return;
+    const isHidden = popover.classList.toggle('hidden');
+    if (btn) btn.setAttribute('aria-expanded', String(!isHidden));
+}
+
+function closeThemeMenu() {
+    const popover = document.getElementById('theme-popover');
+    const btn = document.getElementById('theme-menu-btn');
+    if (popover) popover.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
 function toggleDarkMode() {
-    setTheme(document.body.classList.contains('dark-mode') ? 'light' : 'dark');
+    setTheme(isDarkThemeActive() ? 'light' : 'dark');
 }
+
+document.addEventListener('click', event => {
+    const wrap = document.getElementById('theme-picker-wrap');
+    if (wrap && !wrap.contains(event.target)) {
+        closeThemeMenu();
+    }
+});
 
 /* ==========================================================================
    Genre Checkboxes, Format Controls & Filter Index
@@ -558,7 +662,8 @@ function clearAllFilters() {
 function toggleSection(headerBtn) {
     const isCollapsed = headerBtn.classList.toggle('collapsed');
     headerBtn.setAttribute('aria-expanded', String(!isCollapsed));
-    const content = headerBtn.nextElementSibling;
+    const section = headerBtn.closest('.shelf-section');
+    const content = section ? section.querySelector('.section-content') : headerBtn.nextElementSibling;
     if (content) {
         content.classList.toggle('is-collapsed', isCollapsed);
     }
@@ -566,6 +671,8 @@ function toggleSection(headerBtn) {
 
 function selectShelfFilter(shelf) {
     activeShelfFilter = shelf;
+
+    document.getElementById('empty-library-banner')?.classList.toggle('hidden', library.length > 0);
 
     document.querySelectorAll('[data-shelf-tab]').forEach(tab => {
         const isActive = tab.dataset.shelfTab === shelf;
@@ -1093,6 +1200,70 @@ async function loadSampleBooks() {
     showToast('Loaded starter stack.');
 }
 
+function getTodayIsoDate() {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function normalizeIsoDateInput(val) {
+    if (typeof val !== 'string') return '';
+    const trimmed = val.trim();
+    return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(trimmed) ? trimmed : '';
+}
+
+function formatIsoDateShort(iso) {
+    if (!normalizeIsoDateInput(iso)) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    try {
+        return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric'
+        });
+    } catch {
+        return iso;
+    }
+}
+
+function computeReadingDurationLabel(startedDate, finishedDate) {
+    if (!normalizeIsoDateInput(startedDate) || !normalizeIsoDateInput(finishedDate)) return '';
+    const [sy, sm, sd] = startedDate.split('-').map(Number);
+    const [fy, fm, fd] = finishedDate.split('-').map(Number);
+    const startMs = new Date(sy, sm - 1, sd).getTime();
+    const finishMs = new Date(fy, fm - 1, fd).getTime();
+    if (finishMs < startMs) return '';
+    const days = Math.round((finishMs - startMs) / 86400000);
+    if (days === 0) return '1-day read';
+    return `${days + 1} days`;
+}
+
+function normalizeHalfStar(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.min(5, Math.max(0.5, Math.round(num * 2) / 2));
+}
+
+function formatRatingNumber(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return '0';
+    return Number.isInteger(num) ? String(num) : num.toFixed(1);
+}
+
+function buildStarSvgHtml(fillType, sizeClass = 'half-star-svg') {
+    const fullPath = 'M12 2.4l2.92 5.91 6.53.95-4.72 4.6 1.11 6.5L12 17.28 6.16 20.36l1.11-6.5-4.72-4.6 6.53-.95L12 2.4z';
+    const leftHalfPath = 'M12 2.4v14.88L6.16 20.36l1.11-6.5-4.72-4.6 6.53-.95L12 2.4z';
+    if (fillType === 'full') {
+        return `<svg class="${sizeClass}" viewBox="0 0 24 24" aria-hidden="true"><path d="${fullPath}" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+    }
+    if (fillType === 'half') {
+        return `<svg class="${sizeClass}" viewBox="0 0 24 24" aria-hidden="true"><path d="${fullPath}" fill="none" stroke="var(--border-strong)" stroke-width="1.5" stroke-linejoin="round"/><path d="${leftHalfPath}" fill="var(--accent)" stroke="var(--accent)" stroke-width="1.1" stroke-linejoin="round"/></svg>`;
+    }
+    return `<svg class="${sizeClass}" viewBox="0 0 24 24" aria-hidden="true"><path d="${fullPath}" fill="none" stroke="var(--border-strong)" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+}
+
 async function moveStatus(id, newStatus) {
     if (newStatus === 'read') {
         openRatingModal(id);
@@ -1102,26 +1273,37 @@ async function moveStatus(id, newStatus) {
     const book = library.find(b => b.id === id);
     if (!book) return;
 
+    const isRereadingFromRead = book.status === 'read' && newStatus === 'reading';
+
     // Ask-later flow: when moving a series novel or a manhwa/manhua/manga/webnovel to Nightstand, ask part or chapter
     if (newStatus === 'reading' && getProgressMode(book) !== 'none') {
         openProgressPrompt(id, { moveToReading: true });
         return;
     }
 
+    const extra = {};
+    if (newStatus === 'reading') {
+        if (!book.startedDate) extra.startedDate = getTodayIsoDate();
+        if (isRereadingFromRead) {
+            extra.rereadCount = Math.min(99, (Number(book.rereadCount) || 0) + 1);
+            extra.startedDate = getTodayIsoDate();
+        }
+    }
+
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
-            await window.ReadingNookFirebase.updateBookStatus(currentUser.id, id, newStatus);
+            await window.ReadingNookFirebase.updateBookStatus(currentUser.id, id, newStatus, extra);
         } catch (err) {
             showToast(formatSyncError(err));
             return;
         }
     } else {
-        library = library.map(b => (b.id === id ? { ...b, status: newStatus } : b));
+        library = library.map(b => (b.id === id ? { ...b, status: newStatus, ...extra } : b));
         updateUI({ persist: true });
     }
 
     const labels = {
-        reading: 'Nightstand',
+        reading: isRereadingFromRead ? 'Nightstand for a re-read' : 'Nightstand',
         tbr: 'TBR',
         dnf: 'the graveyard'
     };
@@ -1146,6 +1328,7 @@ function requestDeleteBook(id) {
                 return;
             }
             library = library.filter(b => b.id !== id);
+            deleteLocalBookMilestones(id);
             updateUI({ persist: true });
             showToast(`Removed "${book.title}".`);
         }
@@ -1184,16 +1367,44 @@ function requestClearAll() {
 }
 
 /* ==========================================================================
-   Rating & Confirmation Modals
+   Half-Star Rating & Confirmation Modals
    ========================================================================== */
+function renderHalfStarPicker(value) {
+    const container = document.getElementById('half-star-picker');
+    if (!container) return;
+    const html = [1, 2, 3, 4, 5].map(starIndex => {
+        const halfVal = starIndex - 0.5;
+        const fillType = value >= starIndex ? 'full' : (value >= halfVal ? 'half' : 'empty');
+        return `<span class="half-star-unit">
+            ${buildStarSvgHtml(fillType, 'half-star-svg')}
+            <button type="button" class="half-star-hit is-left" onclick="selectRating(${halfVal})" aria-label="Rate ${halfVal} out of 5"></button>
+            <button type="button" class="half-star-hit is-right" onclick="selectRating(${starIndex})" aria-label="Rate ${starIndex} out of 5"></button>
+        </span>`;
+    }).join('');
+    container.innerHTML = html;
+
+    const readout = document.getElementById('rating-value-readout');
+    if (readout) {
+        const label = RATING_LABELS[value] || '';
+        readout.textContent = `${value.toFixed(1)} / 5${label ? ` · ${label}` : ''}`;
+    }
+}
+
 function openRatingModal(id) {
     const book = library.find(b => b.id === id);
     if (!book) return;
 
     currentBookId = id;
-    selectedModalRating = book.rating > 0 ? book.rating : 5;
+    selectedModalRating = book.rating > 0 ? normalizeHalfStar(book.rating) : 5;
     document.getElementById('rating-book-subtitle').textContent = `${book.title} — ${book.author}`;
     document.getElementById('rating-note').value = book.note || '';
+
+    const finishedInput = document.getElementById('rating-finished-date');
+    if (finishedInput) finishedInput.value = normalizeIsoDateInput(book.finishedDate) || getTodayIsoDate();
+
+    const rereadInput = document.getElementById('rating-reread-count');
+    if (rereadInput) rereadInput.value = String(Math.max(0, Math.floor(Number(book.rereadCount) || 0)));
+
     selectRating(selectedModalRating);
 
     const overlay = document.getElementById('modal-overlay');
@@ -1202,10 +1413,20 @@ function openRatingModal(id) {
 }
 
 function selectRating(value) {
-    selectedModalRating = value;
-    document.querySelectorAll('.star-option').forEach(btn => {
-        btn.classList.toggle('active', Number(btn.dataset.rating) === value);
-    });
+    selectedModalRating = normalizeHalfStar(value) || 0.5;
+    renderHalfStarPicker(selectedModalRating);
+}
+
+function stepModalRating(delta) {
+    const next = Math.min(5, Math.max(0.5, Math.round((selectedModalRating + delta) * 2) / 2));
+    selectRating(next);
+}
+
+function incrementRatingReread() {
+    const input = document.getElementById('rating-reread-count');
+    if (!input) return;
+    const next = Math.min(99, Math.max(0, Math.floor(Number(input.value) || 0)) + 1);
+    input.value = String(next);
 }
 
 function closeRatingModal() {
@@ -1214,34 +1435,47 @@ function closeRatingModal() {
 }
 
 async function confirmRating() {
-    const note = document.getElementById('rating-note').value.trim();
+    const note = document.getElementById('rating-note').value.trim().slice(0, 140);
+    const finishedDate = normalizeIsoDateInput(document.getElementById('rating-finished-date')?.value || '');
+    const rereadCount = Math.min(99, Math.max(0, Math.floor(Number(document.getElementById('rating-reread-count')?.value) || 0)));
     const bookId = currentBookId;
     const book = library.find(b => b.id === bookId);
-    const ratingVal = selectedModalRating;
+    const ratingVal = normalizeHalfStar(selectedModalRating) || 5;
 
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
-            await window.ReadingNookFirebase.updateBookRating(currentUser.id, bookId, ratingVal, note);
+            await window.ReadingNookFirebase.updateBookRating(currentUser.id, bookId, ratingVal, note, {
+                finishedDate,
+                rereadCount
+            });
         } catch (err) {
             showToast(formatSyncError(err));
             return;
         }
         closeRatingModal();
         if (book) {
-            showToast(`Saved ${ratingVal}/5 for "${book.title}".`);
+            showToast(`Saved ${formatRatingNumber(ratingVal)}/5 for "${book.title}".`);
         }
         return;
     }
 
     library = library.map(b =>
         b.id === bookId
-            ? { ...b, status: 'read', rating: ratingVal, note, finishedAt: b.finishedAt || Date.now() }
+            ? {
+                ...b,
+                status: 'read',
+                rating: ratingVal,
+                note,
+                finishedDate,
+                rereadCount,
+                finishedAt: b.finishedAt || Date.now()
+            }
             : b
     );
     closeRatingModal();
     updateUI({ persist: true });
     if (book) {
-        showToast(`Saved ${ratingVal}/5 for "${book.title}".`);
+        showToast(`Saved ${formatRatingNumber(ratingVal)}/5 for "${book.title}".`);
     }
 }
 
@@ -1370,6 +1604,9 @@ function openEditModal(bookId) {
     document.getElementById('edit-is-series').checked = Boolean(book.isSeries);
     document.getElementById('edit-progress-current').value = book.progressCurrent ? String(book.progressCurrent) : '';
     document.getElementById('edit-progress-total').value = book.progressTotal ? String(book.progressTotal) : '';
+    document.getElementById('edit-started-date').value = normalizeIsoDateInput(book.startedDate);
+    document.getElementById('edit-finished-date').value = normalizeIsoDateInput(book.finishedDate);
+    document.getElementById('edit-reread-count').value = book.rereadCount ? String(book.rereadCount) : '0';
     document.getElementById('edit-shop-url').value = book.shopUrl || '';
 
     updateEditProgressVisibility();
@@ -1390,11 +1627,30 @@ function openEditModal(bookId) {
         .join('');
     updateEditGenreCount();
 
+    const bookTropes = new Set(Array.isArray(book.tropes) ? book.tropes : []);
+    const tropeListEl = document.getElementById('edit-trope-list');
+    if (tropeListEl) {
+        tropeListEl.innerHTML = TROPE_CATALOG
+            .map(trope => {
+                const checked = bookTropes.has(trope);
+                return `
+                    <label class="genre-option ${checked ? 'is-selected' : ''}">
+                        <input type="checkbox" name="edit-trope" value="${escapeHtml(trope)}" ${checked ? 'checked' : ''} onchange="handleEditTropeCheckboxChange(this)">
+                        <span>${escapeHtml(trope)}</span>
+                    </label>
+                `;
+            })
+            .join('');
+        updateEditTropeCount();
+    }
+
+    initEditMilestones(bookId);
     document.getElementById('edit-overlay').classList.add('is-open');
 }
 
 function closeEditModal() {
     document.getElementById('edit-overlay').classList.remove('is-open');
+    resetEditMilestones();
     editingBookId = null;
 }
 
@@ -1441,6 +1697,23 @@ function updateEditGenreCount() {
     if (el) el.textContent = count ? `${count} / 6 selected` : 'Select 1–6';
 }
 
+function handleEditTropeCheckboxChange(input) {
+    const checked = document.querySelectorAll('input[name="edit-trope"]:checked');
+    if (checked.length > 6) {
+        input.checked = false;
+        showToast('You can tag up to 6 tropes per title.');
+        return;
+    }
+    input.closest('.genre-option').classList.toggle('is-selected', input.checked);
+    updateEditTropeCount();
+}
+
+function updateEditTropeCount() {
+    const count = document.querySelectorAll('input[name="edit-trope"]:checked').length;
+    const el = document.getElementById('edit-trope-count');
+    if (el) el.textContent = count ? `${count} / 6 tagged` : 'Optional · up to 6';
+}
+
 async function handleEditBookSubmit(event) {
     event.preventDefault();
     const book = library.find(b => b.id === editingBookId);
@@ -1459,12 +1732,18 @@ async function handleEditBookSubmit(event) {
     const progressTotal = tracksProgress
         ? Math.max(0, Math.min(99999, Math.floor(Number(document.getElementById('edit-progress-total').value) || 0)))
         : 0;
+    const startedDate = normalizeIsoDateInput(document.getElementById('edit-started-date')?.value || '');
+    const finishedDate = normalizeIsoDateInput(document.getElementById('edit-finished-date')?.value || '');
+    const rereadCount = Math.min(99, Math.max(0, Math.floor(Number(document.getElementById('edit-reread-count')?.value) || 0)));
     const rawUrl = document.getElementById('edit-shop-url').value.trim();
     const shopUrl = sanitizeSafeUrl(rawUrl) || getDefaultBookLink(book.title, book.author, format);
     const selectedGenres = Array.from(document.querySelectorAll('input[name="edit-genre"]:checked'))
         .map(cb => cb.value)
         .slice(0, 6);
     const finalGenres = selectedGenres.length ? selectedGenres : (book.genres?.length ? book.genres : ['Fantasy']);
+    const tropes = Array.from(document.querySelectorAll('input[name="edit-trope"]:checked'))
+        .map(cb => cb.value)
+        .slice(0, 6);
 
     const updates = {
         format,
@@ -1472,7 +1751,11 @@ async function handleEditBookSubmit(event) {
         releaseStatus,
         progressCurrent,
         progressTotal,
+        startedDate,
+        finishedDate,
+        rereadCount,
         genres: finalGenres,
+        tropes,
         shopUrl
     };
 
@@ -1497,6 +1780,851 @@ async function handleEditBookSubmit(event) {
         saveBtn.disabled = false;
         saveBtn.textContent = 'Save Changes';
     }
+}
+
+/* ==========================================================================
+   Book Reading Journal (Firestore subcollection + local fallback)
+   ========================================================================== */
+function loadLocalJournalsMap() {
+    try {
+        const raw = localStorage.getItem(JOURNAL_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveLocalJournalsMap(map) {
+    try {
+        localStorage.setItem(JOURNAL_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // Ignore storage quota errors gracefully
+    }
+}
+
+function getLocalBookJournal(bookId) {
+    const map = loadLocalJournalsMap();
+    const list = Array.isArray(map[String(bookId)]) ? map[String(bookId)] : [];
+    return [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+function setLocalBookJournal(bookId, entries) {
+    const map = loadLocalJournalsMap();
+    map[String(bookId)] = entries;
+    saveLocalJournalsMap(map);
+}
+
+function stopBookJournalSubscription() {
+    if (typeof unsubscribeBookJournal === 'function') {
+        unsubscribeBookJournal();
+        unsubscribeBookJournal = null;
+    }
+}
+
+function getDefaultJournalMarker(book) {
+    if (!book) return '';
+    const mode = getProgressMode(book);
+    if (mode === 'chapter' && book.progressCurrent > 0) {
+        return `Ch. ${book.progressCurrent}`;
+    }
+    if (mode === 'part' && book.progressCurrent > 0) {
+        return `Part ${book.progressCurrent}`;
+    }
+    if (book.status === 'read') return 'Finished';
+    return '';
+}
+
+function formatJournalTimestamp(ms) {
+    if (!ms || Number.isNaN(Number(ms))) return 'Just now';
+    try {
+        return new Date(Number(ms)).toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric'
+        });
+    } catch {
+        return '';
+    }
+}
+
+function openJournalFromEdit() {
+    const targetId = editingBookId;
+    if (!targetId) return;
+    closeEditModal();
+    openJournalModal(targetId, 'journal');
+}
+
+function openLoreFromEdit() {
+    const targetId = editingBookId;
+    if (!targetId) return;
+    closeEditModal();
+    openJournalModal(targetId, 'lore');
+}
+
+function switchNotebookTab(tab) {
+    activeNotebookTab = tab === 'lore' ? 'lore' : 'journal';
+    document.querySelectorAll('[data-notebook-tab]').forEach(btn => {
+        const active = btn.dataset.notebookTab === activeNotebookTab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+    document.getElementById('notebook-panel-journal')?.classList.toggle('hidden', activeNotebookTab !== 'journal');
+    document.getElementById('notebook-panel-lore')?.classList.toggle('hidden', activeNotebookTab !== 'lore');
+}
+
+function stopBookLoreSubscription() {
+    if (typeof unsubscribeBookLore === 'function') {
+        unsubscribeBookLore();
+        unsubscribeBookLore = null;
+    }
+}
+
+function loadLocalLoreMap() {
+    try {
+        const raw = localStorage.getItem(LORE_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveLocalLoreMap(map) {
+    try {
+        localStorage.setItem(LORE_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // Ignore quota errors
+    }
+}
+
+function getLocalBookLore(bookId) {
+    const map = loadLocalLoreMap();
+    const list = Array.isArray(map[String(bookId)]) ? map[String(bookId)] : [];
+    return [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+function setLocalBookLore(bookId, entries) {
+    const map = loadLocalLoreMap();
+    map[String(bookId)] = entries;
+    saveLocalLoreMap(map);
+}
+
+function openJournalModal(bookId, initialTab = 'journal') {
+    const book = library.find(b => b.id === bookId);
+    if (!book) return;
+
+    stopBookJournalSubscription();
+    stopBookLoreSubscription();
+    journalBookId = bookId;
+    editingJournalEntryId = null;
+    pendingDeleteJournalEntryId = null;
+    editingLoreEntryId = null;
+    pendingDeleteLoreEntryId = null;
+    activeLoreCategory = 'all';
+    journalEntries = [];
+    loreEntries = [];
+
+    document.getElementById('journal-book-subtitle').textContent = `${book.title} — ${book.author}`;
+    resetJournalComposer(book);
+    resetLoreComposer();
+    const loreSearch = document.getElementById('lore-search-input');
+    if (loreSearch) loreSearch.value = '';
+    setLoreCategoryFilter('all');
+    updateJournalSyncMeta();
+    switchNotebookTab(initialTab);
+
+    document.getElementById('journal-overlay').classList.add('is-open');
+
+    const usingFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.subscribeBookJournal === 'function';
+
+    if (usingFirestore) {
+        journalLoading = true;
+        loreLoading = true;
+        renderJournalEntries();
+        renderLoreEntries();
+        unsubscribeBookJournal = window.ReadingNookFirebase.subscribeBookJournal(
+            currentUser.id,
+            bookId,
+            entries => {
+                if (journalBookId !== bookId) return;
+                journalLoading = false;
+                journalEntries = entries;
+                renderJournalEntries();
+                updateJournalSyncMeta();
+            },
+            err => {
+                if (journalBookId !== bookId) return;
+                journalLoading = false;
+                renderJournalEntries();
+                showToast(formatSyncError(err));
+            }
+        );
+        if (typeof window.ReadingNookFirebase.subscribeBookLore === 'function') {
+            unsubscribeBookLore = window.ReadingNookFirebase.subscribeBookLore(
+                currentUser.id,
+                bookId,
+                entries => {
+                    if (journalBookId !== bookId) return;
+                    loreLoading = false;
+                    loreEntries = entries;
+                    renderLoreEntries();
+                },
+                err => {
+                    if (journalBookId !== bookId) return;
+                    loreLoading = false;
+                    renderLoreEntries();
+                    showToast(formatSyncError(err));
+                }
+            );
+        } else {
+            loreLoading = false;
+            loreEntries = getLocalBookLore(bookId);
+            renderLoreEntries();
+        }
+    } else {
+        journalLoading = false;
+        loreLoading = false;
+        journalEntries = getLocalBookJournal(bookId);
+        loreEntries = getLocalBookLore(bookId);
+        renderJournalEntries();
+        renderLoreEntries();
+        updateJournalSyncMeta();
+    }
+
+    if (initialTab === 'lore') {
+        document.getElementById('lore-name')?.focus();
+    } else {
+        document.getElementById('journal-body')?.focus();
+    }
+}
+
+function closeJournalModal() {
+    stopBookJournalSubscription();
+    stopBookLoreSubscription();
+    document.getElementById('journal-overlay')?.classList.remove('is-open');
+    journalBookId = null;
+    editingJournalEntryId = null;
+    pendingDeleteJournalEntryId = null;
+    editingLoreEntryId = null;
+    pendingDeleteLoreEntryId = null;
+    journalEntries = [];
+    loreEntries = [];
+    journalLoading = false;
+    loreLoading = false;
+}
+
+function resetJournalComposer(book) {
+    editingJournalEntryId = null;
+    const form = document.getElementById('journal-form');
+    const headingInput = document.getElementById('journal-heading');
+    const markerInput = document.getElementById('journal-marker');
+    const bodyInput = document.getElementById('journal-body');
+    const headingLabel = document.getElementById('journal-composer-heading');
+    const cancelBtn = document.getElementById('journal-cancel-edit-btn');
+    const saveBtn = document.getElementById('journal-save-btn');
+
+    if (form) form.classList.remove('is-editing');
+    if (headingInput) headingInput.value = '';
+    if (markerInput) markerInput.value = getDefaultJournalMarker(book || library.find(b => b.id === journalBookId));
+    if (bodyInput) bodyInput.value = '';
+    if (headingLabel) headingLabel.textContent = 'New reflection';
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save Entry';
+    }
+    updateJournalCharCount();
+}
+
+function updateJournalCharCount() {
+    const bodyInput = document.getElementById('journal-body');
+    const counter = document.getElementById('journal-char-count');
+    if (!bodyInput || !counter) return;
+    counter.textContent = `${bodyInput.value.length.toLocaleString()} / 5,000`;
+}
+
+function updateJournalSyncMeta() {
+    const metaEl = document.getElementById('journal-sync-meta');
+    if (!metaEl) return;
+    const usingFirestore = authProvider === 'google' && currentUser && window.ReadingNookFirebase;
+    metaEl.textContent = usingFirestore
+        ? 'Synced privately to your account'
+        : 'Saved on this device · Sign in with Google to sync across devices';
+}
+
+function renderJournalEntries() {
+    const listEl = document.getElementById('journal-entries-list');
+    const countEl = document.getElementById('journal-list-count');
+    if (!listEl) return;
+
+    if (journalLoading) {
+        if (countEl) countEl.textContent = '';
+        listEl.innerHTML = '<div class="journal-empty">Opening your reflections...</div>';
+        return;
+    }
+
+    const total = journalEntries.length;
+    if (countEl) {
+        countEl.textContent = total === 0 ? 'None yet' : (total === 1 ? '1 entry' : `${total} entries`);
+    }
+
+    if (total === 0) {
+        listEl.innerHTML = '<div class="journal-empty">No reflections for this title yet. Capture a quote, a favorite moment, or your thoughts as you read.</div>';
+        return;
+    }
+
+    listEl.innerHTML = journalEntries.map(entry => {
+        const safeId = escapeHtml(entry.id);
+        const dateStr = escapeHtml(formatJournalTimestamp(entry.createdAt));
+        const wasEdited = entry.updatedAt && entry.createdAt && (entry.updatedAt - entry.createdAt) > 15000;
+        const markerHtml = entry.marker
+            ? `<span class="journal-entry-marker">${escapeHtml(entry.marker)}</span><span class="journal-entry-dot" aria-hidden="true">·</span>`
+            : '';
+        const editedHtml = wasEdited
+            ? `<span class="journal-entry-dot" aria-hidden="true">·</span><span>Edited</span>`
+            : '';
+        const headingHtml = entry.heading
+            ? `<h5 class="journal-entry-heading">${escapeHtml(entry.heading)}</h5>`
+            : '';
+        const isEditingThis = editingJournalEntryId === entry.id;
+        const isConfirmingDelete = pendingDeleteJournalEntryId === entry.id;
+
+        const actionsHtml = isConfirmingDelete
+            ? `<button type="button" class="journal-text-action is-danger" onclick="confirmDeleteJournalEntry('${safeId}')">Confirm delete</button>
+               <button type="button" class="journal-text-action" onclick="cancelDeleteJournalEntry()">Cancel</button>`
+            : `<button type="button" class="journal-text-action" onclick="startEditJournalEntry('${safeId}')">Edit</button>
+               <button type="button" class="journal-text-action is-danger" onclick="requestDeleteJournalEntry('${safeId}')">Delete</button>`;
+
+        return `<article class="journal-entry-card${isEditingThis ? ' is-active-edit' : ''}">
+            <div class="journal-entry-top">
+                <div class="journal-entry-meta">
+                    ${markerHtml}
+                    <span>${dateStr}</span>
+                    ${editedHtml}
+                </div>
+                <div class="journal-entry-actions">${actionsHtml}</div>
+            </div>
+            ${headingHtml}
+            <p class="journal-entry-body">${escapeHtml(entry.body)}</p>
+        </article>`;
+    }).join('');
+}
+
+function startEditJournalEntry(entryId) {
+    const entry = journalEntries.find(e => e.id === entryId);
+    if (!entry) return;
+
+    editingJournalEntryId = entry.id;
+    pendingDeleteJournalEntryId = null;
+
+    const form = document.getElementById('journal-form');
+    const headingInput = document.getElementById('journal-heading');
+    const markerInput = document.getElementById('journal-marker');
+    const bodyInput = document.getElementById('journal-body');
+    const headingLabel = document.getElementById('journal-composer-heading');
+    const cancelBtn = document.getElementById('journal-cancel-edit-btn');
+    const saveBtn = document.getElementById('journal-save-btn');
+
+    if (form) form.classList.add('is-editing');
+    if (headingInput) headingInput.value = entry.heading || '';
+    if (markerInput) markerInput.value = entry.marker || '';
+    if (bodyInput) bodyInput.value = entry.body || '';
+    if (headingLabel) headingLabel.textContent = 'Editing reflection';
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+    if (saveBtn) saveBtn.textContent = 'Update Entry';
+
+    updateJournalCharCount();
+    renderJournalEntries();
+    bodyInput?.focus();
+}
+
+function cancelEditJournalEntry() {
+    resetJournalComposer();
+    renderJournalEntries();
+}
+
+function requestDeleteJournalEntry(entryId) {
+    pendingDeleteJournalEntryId = entryId;
+    renderJournalEntries();
+}
+
+function cancelDeleteJournalEntry() {
+    pendingDeleteJournalEntryId = null;
+    renderJournalEntries();
+}
+
+async function confirmDeleteJournalEntry(entryId) {
+    if (!journalBookId || !entryId) return;
+    pendingDeleteJournalEntryId = null;
+    const bookId = journalBookId;
+
+    const usingFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.deleteJournalEntry === 'function';
+
+    try {
+        if (usingFirestore) {
+            await window.ReadingNookFirebase.deleteJournalEntry(currentUser.id, bookId, entryId);
+        } else {
+            journalEntries = journalEntries.filter(e => e.id !== entryId);
+            setLocalBookJournal(bookId, journalEntries);
+            renderJournalEntries();
+        }
+        if (editingJournalEntryId === entryId) {
+            resetJournalComposer();
+        }
+        showToast('Journal entry deleted.');
+    } catch (err) {
+        showToast(formatSyncError(err));
+    }
+}
+
+async function handleJournalSubmit(event) {
+    event.preventDefault();
+    if (!journalBookId) return;
+
+    const bookId = journalBookId;
+    const heading = document.getElementById('journal-heading').value.trim().slice(0, 120);
+    const marker = document.getElementById('journal-marker').value.trim().slice(0, 48);
+    const body = document.getElementById('journal-body').value.trim().slice(0, 5000);
+    if (!body) {
+        showToast('Write a short note or reflection first.');
+        return;
+    }
+
+    const saveBtn = document.getElementById('journal-save-btn');
+    const isEditing = Boolean(editingJournalEntryId);
+    const targetEntryId = editingJournalEntryId;
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = isEditing ? 'Updating...' : 'Saving...';
+
+    const usingFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.createJournalEntry === 'function';
+
+    try {
+        if (usingFirestore) {
+            if (isEditing) {
+                await window.ReadingNookFirebase.updateJournalEntry(currentUser.id, bookId, targetEntryId, {
+                    heading,
+                    marker,
+                    body
+                });
+            } else {
+                await window.ReadingNookFirebase.createJournalEntry(currentUser.id, bookId, {
+                    heading,
+                    marker,
+                    body
+                });
+            }
+        } else {
+            const now = Date.now();
+            if (isEditing) {
+                journalEntries = journalEntries.map(e => (e.id === targetEntryId
+                    ? { ...e, heading, marker, body, updatedAt: now }
+                    : e));
+            } else {
+                const newEntry = {
+                    id: `j_${now}_${Math.random().toString(36).slice(2, 8)}`,
+                    heading,
+                    marker,
+                    body,
+                    createdAt: now,
+                    updatedAt: now
+                };
+                journalEntries = [newEntry, ...journalEntries];
+            }
+            setLocalBookJournal(bookId, journalEntries);
+            renderJournalEntries();
+        }
+
+        resetJournalComposer();
+        renderJournalEntries();
+        showToast(isEditing ? 'Journal entry updated.' : 'Saved to reading journal.');
+    } catch (err) {
+        showToast(formatSyncError(err));
+        saveBtn.disabled = false;
+        saveBtn.textContent = isEditing ? 'Update Entry' : 'Save Entry';
+    }
+}
+
+/* ==========================================================================
+   Character & Lore Cheatsheet (Firestore subcollection + local fallback)
+   ========================================================================== */
+const LORE_CATEGORY_LABELS = {
+    character: 'Character',
+    faction: 'Faction',
+    place: 'Place',
+    term: 'Term'
+};
+
+function resetLoreComposer() {
+    editingLoreEntryId = null;
+    const form = document.getElementById('lore-form');
+    const nameInput = document.getElementById('lore-name');
+    const catSelect = document.getElementById('lore-category');
+    const roleInput = document.getElementById('lore-role');
+    const notesInput = document.getElementById('lore-notes');
+    const headingEl = document.getElementById('lore-composer-heading');
+    const cancelBtn = document.getElementById('lore-cancel-edit-btn');
+    const saveBtn = document.getElementById('lore-save-btn');
+
+    if (form) form.classList.remove('is-editing');
+    if (nameInput) nameInput.value = '';
+    if (catSelect) catSelect.value = 'character';
+    if (roleInput) roleInput.value = '';
+    if (notesInput) notesInput.value = '';
+    if (headingEl) headingEl.textContent = 'Add character or lore note';
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save to Cheatsheet';
+    }
+}
+
+function setLoreCategoryFilter(cat) {
+    activeLoreCategory = cat;
+    document.querySelectorAll('[data-lore-cat]').forEach(btn => {
+        const active = btn.dataset.loreCat === cat;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+    renderLoreEntries();
+}
+
+function renderLoreEntries() {
+    const listEl = document.getElementById('lore-entries-list');
+    const countEl = document.getElementById('lore-list-count');
+    if (!listEl) return;
+
+    if (loreLoading) {
+        if (countEl) countEl.textContent = '';
+        listEl.innerHTML = '<div class="journal-empty">Opening your cast &amp; lore cheatsheet...</div>';
+        return;
+    }
+
+    const q = (document.getElementById('lore-search-input')?.value || '').trim().toLowerCase();
+    const filtered = loreEntries.filter(item => {
+        if (activeLoreCategory !== 'all' && item.category !== activeLoreCategory) return false;
+        if (!q) return true;
+        return `${item.name} ${item.role} ${item.notes}`.toLowerCase().includes(q);
+    });
+
+    if (countEl) {
+        const total = filtered.length;
+        countEl.textContent = total === 0 ? 'None yet' : (total === 1 ? '1 entry' : `${total} entries`);
+    }
+
+    if (!filtered.length) {
+        listEl.innerHTML = `<div class="journal-empty">${loreEntries.length
+            ? 'No matching characters or lore terms found.'
+            : 'No cast or world notes yet. Jot down character names, guilds, or magic terms so picking up after a hiatus is effortless.'}</div>`;
+        return;
+    }
+
+    listEl.innerHTML = filtered.map(entry => {
+        const safeId = escapeHtml(entry.id);
+        const catLabel = LORE_CATEGORY_LABELS[entry.category] || 'Character';
+        const roleHtml = entry.role
+            ? `<span class="journal-entry-dot" aria-hidden="true">·</span><span>${escapeHtml(entry.role)}</span>`
+            : '';
+        const notesHtml = entry.notes
+            ? `<p class="journal-entry-body">${escapeHtml(entry.notes)}</p>`
+            : '';
+        const isEditingThis = editingLoreEntryId === entry.id;
+        const isConfirming = pendingDeleteLoreEntryId === entry.id;
+        const actionsHtml = isConfirming
+            ? `<button type="button" class="journal-text-action is-danger" onclick="confirmDeleteLoreEntry('${safeId}')">Confirm delete</button>
+               <button type="button" class="journal-text-action" onclick="cancelDeleteLoreEntry()">Cancel</button>`
+            : `<button type="button" class="journal-text-action" onclick="startEditLoreEntry('${safeId}')">Edit</button>
+               <button type="button" class="journal-text-action is-danger" onclick="requestDeleteLoreEntry('${safeId}')">Delete</button>`;
+
+        return `<article class="journal-entry-card${isEditingThis ? ' is-active-edit' : ''}">
+            <div class="journal-entry-top">
+                <div class="journal-entry-meta">
+                    <span class="journal-entry-marker">${escapeHtml(catLabel)}</span>
+                    ${roleHtml}
+                </div>
+                <div class="journal-entry-actions">${actionsHtml}</div>
+            </div>
+            <h5 class="journal-entry-heading">${escapeHtml(entry.name)}</h5>
+            ${notesHtml}
+        </article>`;
+    }).join('');
+}
+
+function startEditLoreEntry(loreId) {
+    const entry = loreEntries.find(e => e.id === loreId);
+    if (!entry) return;
+    editingLoreEntryId = entry.id;
+    pendingDeleteLoreEntryId = null;
+
+    document.getElementById('lore-form')?.classList.add('is-editing');
+    document.getElementById('lore-name').value = entry.name || '';
+    document.getElementById('lore-category').value = entry.category || 'character';
+    document.getElementById('lore-role').value = entry.role || '';
+    document.getElementById('lore-notes').value = entry.notes || '';
+    document.getElementById('lore-composer-heading').textContent = 'Editing cheatsheet entry';
+    document.getElementById('lore-cancel-edit-btn')?.classList.remove('hidden');
+    document.getElementById('lore-save-btn').textContent = 'Update Entry';
+
+    renderLoreEntries();
+    document.getElementById('lore-name')?.focus();
+}
+
+function cancelEditLoreEntry() {
+    resetLoreComposer();
+    renderLoreEntries();
+}
+
+function requestDeleteLoreEntry(loreId) {
+    pendingDeleteLoreEntryId = loreId;
+    renderLoreEntries();
+}
+
+function cancelDeleteLoreEntry() {
+    pendingDeleteLoreEntryId = null;
+    renderLoreEntries();
+}
+
+async function confirmDeleteLoreEntry(loreId) {
+    if (!journalBookId || !loreId) return;
+    pendingDeleteLoreEntryId = null;
+    const bookId = journalBookId;
+
+    const usingFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.deleteLoreEntry === 'function';
+
+    try {
+        if (usingFirestore) {
+            await window.ReadingNookFirebase.deleteLoreEntry(currentUser.id, bookId, loreId);
+        } else {
+            loreEntries = loreEntries.filter(e => e.id !== loreId);
+            setLocalBookLore(bookId, loreEntries);
+            renderLoreEntries();
+        }
+        if (editingLoreEntryId === loreId) resetLoreComposer();
+        showToast('Removed from cast & lore cheatsheet.');
+    } catch (err) {
+        showToast(formatSyncError(err));
+    }
+}
+
+async function handleLoreSubmit(event) {
+    event.preventDefault();
+    if (!journalBookId) return;
+
+    const bookId = journalBookId;
+    const name = document.getElementById('lore-name').value.trim().slice(0, 100);
+    const category = document.getElementById('lore-category').value || 'character';
+    const role = document.getElementById('lore-role').value.trim().slice(0, 80);
+    const notes = document.getElementById('lore-notes').value.trim().slice(0, 1500);
+    if (!name) {
+        showToast('Enter a character, faction, place, or term name.');
+        return;
+    }
+
+    const saveBtn = document.getElementById('lore-save-btn');
+    const isEditing = Boolean(editingLoreEntryId);
+    const targetId = editingLoreEntryId;
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = isEditing ? 'Updating...' : 'Saving...';
+
+    const usingFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.createLoreEntry === 'function';
+
+    try {
+        if (usingFirestore) {
+            if (isEditing) {
+                await window.ReadingNookFirebase.updateLoreEntry(currentUser.id, bookId, targetId, { name, category, role, notes });
+            } else {
+                await window.ReadingNookFirebase.createLoreEntry(currentUser.id, bookId, { name, category, role, notes });
+            }
+        } else {
+            const now = Date.now();
+            if (isEditing) {
+                loreEntries = loreEntries.map(e => (e.id === targetId ? { ...e, name, category, role, notes, updatedAt: now } : e));
+            } else {
+                loreEntries = [{
+                    id: `l_${now}_${Math.random().toString(36).slice(2, 8)}`,
+                    name,
+                    category,
+                    role,
+                    notes,
+                    createdAt: now,
+                    updatedAt: now
+                }, ...loreEntries];
+            }
+            setLocalBookLore(bookId, loreEntries);
+            renderLoreEntries();
+        }
+        resetLoreComposer();
+        renderLoreEntries();
+        showToast(isEditing ? 'Cheatsheet entry updated.' : 'Added to cast & lore cheatsheet.');
+    } catch (err) {
+        showToast(formatSyncError(err));
+        saveBtn.disabled = false;
+        saveBtn.textContent = isEditing ? 'Update Entry' : 'Save to Cheatsheet';
+    }
+}
+
+/* ==========================================================================
+   TBR Jar ("Pick My Next Read")
+   ========================================================================== */
+function openTbrJarModal() {
+    tbrJarCurrentPick = null;
+    clearInterval(tbrJarTimer);
+    tbrJarTimer = null;
+
+    const tbrBooks = library.filter(b => b.status === 'tbr');
+    const genreSelect = document.getElementById('jar-genre-filter');
+    const tropeSelect = document.getElementById('jar-trope-filter');
+    const formatSelect = document.getElementById('jar-format-filter');
+    if (formatSelect) formatSelect.value = 'all';
+
+    if (genreSelect) {
+        const genres = [...new Set(tbrBooks.flatMap(b => b.genres || []))].sort();
+        genreSelect.innerHTML = `<option value="all">Any genre</option>${genres.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('')}`;
+    }
+    if (tropeSelect) {
+        const tropes = [...new Set(tbrBooks.flatMap(b => b.tropes || []))].sort();
+        tropeSelect.innerHTML = `<option value="all">Any trope</option>${tropes.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}`;
+    }
+
+    updateTbrJarPool();
+    document.getElementById('tbr-jar-overlay').classList.add('is-open');
+}
+
+function closeTbrJarModal() {
+    clearInterval(tbrJarTimer);
+    tbrJarTimer = null;
+    tbrJarCurrentPick = null;
+    document.getElementById('tbr-jar-overlay')?.classList.remove('is-open');
+}
+
+function getFilteredTbrJarPool() {
+    const fmt = document.getElementById('jar-format-filter')?.value || 'all';
+    const genre = document.getElementById('jar-genre-filter')?.value || 'all';
+    const trope = document.getElementById('jar-trope-filter')?.value || 'all';
+    return library.filter(book => {
+        if (book.status !== 'tbr') return false;
+        if (fmt !== 'all' && getBookFormat(book) !== fmt) return false;
+        if (genre !== 'all' && !(book.genres || []).includes(genre)) return false;
+        if (trope !== 'all' && !(book.tropes || []).includes(trope)) return false;
+        return true;
+    });
+}
+
+function updateTbrJarPool() {
+    const pool = getFilteredTbrJarPool();
+    const countEl = document.getElementById('tbr-jar-count');
+    const resultEl = document.getElementById('tbr-jar-result');
+    const drawBtn = document.getElementById('tbr-jar-draw-btn');
+    const startBtn = document.getElementById('tbr-jar-start-btn');
+
+    tbrJarCurrentPick = null;
+    if (startBtn) startBtn.classList.add('hidden');
+
+    if (countEl) {
+        countEl.textContent = pool.length === 0
+            ? 'No TBR titles match these filters'
+            : (pool.length === 1 ? '1 title ready in the jar' : `${pool.length} titles ready in the jar`);
+    }
+    if (drawBtn) {
+        drawBtn.disabled = pool.length === 0;
+        drawBtn.textContent = 'Draw a Book';
+    }
+    if (resultEl) {
+        resultEl.innerHTML = pool.length
+            ? '<div class="tbr-jar-empty">Click <strong>Draw a Book</strong> to let fate pick your next read.</div>'
+            : '<div class="tbr-jar-empty">Add a book to your TBR shelf or widen your filters above.</div>';
+    }
+}
+
+function renderTbrJarPickCard(book, shuffling = false) {
+    const resultEl = document.getElementById('tbr-jar-result');
+    if (!resultEl || !book) return;
+    const format = getBookFormat(book);
+    const primaryGenre = (book.genres && book.genres[0]) || 'Fantasy';
+    const mainColor = GENRE_COLORS[primaryGenre] || '#EAE1E6';
+    const safeCover = sanitizeSafeUrl(book.cover);
+    const initial = escapeHtml((book.title || '?').charAt(0).toUpperCase());
+    const thumbHtml = safeCover
+        ? `<div class="cover-frame"><img src="${escapeHtml(safeCover)}" alt="Cover for ${escapeHtml(book.title)}" referrerpolicy="no-referrer"></div>`
+        : `<div class="cover-frame"><div class="paperback-cover" style="background:${mainColor}"><span class="paperback-initial">${initial}</span></div></div>`;
+    const metaParts = [
+        getFormatMeta(format).label,
+        book.author || 'Unknown Author',
+        ...(book.genres || []).slice(0, 2)
+    ].map(escapeHtml).join(' · ');
+    const tropesHtml = Array.isArray(book.tropes) && book.tropes.length
+        ? `<div class="book-extra-meta"><span>${book.tropes.map(escapeHtml).join(' · ')}</span></div>`
+        : '';
+
+    resultEl.innerHTML = `<div class="tbr-jar-card${shuffling ? ' is-shuffling' : ''}">
+        ${thumbHtml}
+        <div class="tbr-jar-info">
+            <div class="tbr-jar-kicker">${shuffling ? 'Shuffling your TBR...' : 'Tonight’s pick'}</div>
+            <h4 class="tbr-jar-book-title">${escapeHtml(book.title)}</h4>
+            <div class="tbr-jar-book-meta">${metaParts}</div>
+            ${tropesHtml}
+        </div>
+    </div>`;
+}
+
+function drawFromTbrJar() {
+    const pool = getFilteredTbrJarPool();
+    if (!pool.length) return;
+
+    clearInterval(tbrJarTimer);
+    const drawBtn = document.getElementById('tbr-jar-draw-btn');
+    const startBtn = document.getElementById('tbr-jar-start-btn');
+    if (drawBtn) drawBtn.disabled = true;
+    if (startBtn) startBtn.classList.add('hidden');
+
+    const candidates = pool.length > 1 && tbrJarCurrentPick
+        ? pool.filter(b => b.id !== tbrJarCurrentPick.id)
+        : pool;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+
+    let ticks = 0;
+    const maxTicks = pool.length > 1 ? 6 : 1;
+    tbrJarTimer = setInterval(() => {
+        ticks += 1;
+        if (ticks < maxTicks) {
+            const preview = pool[Math.floor(Math.random() * pool.length)];
+            renderTbrJarPickCard(preview, true);
+        } else {
+            clearInterval(tbrJarTimer);
+            tbrJarTimer = null;
+            tbrJarCurrentPick = chosen;
+            renderTbrJarPickCard(chosen, false);
+            if (drawBtn) {
+                drawBtn.disabled = false;
+                drawBtn.textContent = pool.length > 1 ? 'Draw Again' : 'Draw a Book';
+            }
+            if (startBtn) startBtn.classList.remove('hidden');
+        }
+    }, 65);
+}
+
+function startTbrJarPick() {
+    if (!tbrJarCurrentPick) return;
+    const targetId = tbrJarCurrentPick.id;
+    closeTbrJarModal();
+    moveStatus(targetId, 'reading');
 }
 
 /* ==========================================================================
@@ -1604,6 +2732,8 @@ function handleOverlayClick(event, type) {
     if (type === 'profile') closeProfileModal();
     if (type === 'goal') closeGoalModal();
     if (type === 'edit') closeEditModal();
+    if (type === 'journal') closeJournalModal();
+    if (type === 'tbr-jar') closeTbrJarModal();
     if (type === 'cover') closeCoverPicker();
     if (type === 'progress') closeProgressPrompt();
 }
@@ -1613,7 +2743,8 @@ document.addEventListener('keydown', event => {
     const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
 
     if (event.key === 'Escape') {
-        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
+        closeThemeMenu();
+        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
         const anyModalOpen = modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'));
         closeRatingModal();
         closeConfirmModal();
@@ -1621,6 +2752,8 @@ document.addEventListener('keydown', event => {
         closeProfileModal();
         closeGoalModal();
         closeEditModal();
+        closeJournalModal();
+        closeTbrJarModal();
         closeCoverPicker();
         closeProgressPrompt();
         if (!anyModalOpen && bookDrawerOpen) {
@@ -1638,7 +2771,7 @@ document.addEventListener('keydown', event => {
     }
 
     if (!readingModeOpen || isTyping) return;
-    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
+    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
     if (modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'))) return;
 
     if (event.code === 'Space' && !bookDrawerOpen && !soundDrawerOpen) {
@@ -1848,10 +2981,52 @@ function stopFirestoreSync() {
         unsubscribeFirestoreBooks();
         unsubscribeFirestoreBooks = null;
     }
+    stopBookJournalSubscription();
+    stopBookLoreSubscription();
+    stopBookMilestonesSubscription();
+}
+
+let firebaseAuthSubscribed = false;
+let firebaseLoadPromise = null;
+
+function ensureFirebaseClientLoaded() {
+    if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
+        return Promise.resolve(window.ReadingNookFirebase);
+    }
+    if (firebaseLoadPromise) return firebaseLoadPromise;
+
+    firebaseLoadPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = `/public/firebase-client.js?v=${Date.now()}`;
+        script.async = true;
+        script.onload = () => {
+            firebaseLoadPromise = null;
+            if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
+                initFirebaseAuthListener();
+                resolve(window.ReadingNookFirebase);
+            } else {
+                reject(new Error('Firebase bundle loaded without initializing.'));
+            }
+        };
+        script.onerror = () => {
+            firebaseLoadPromise = null;
+            reject(new Error('Could not reach the Firebase sign-in script.'));
+        };
+        document.head.appendChild(script);
+    });
+
+    return firebaseLoadPromise;
 }
 
 function initFirebaseAuthListener() {
-    if (!window.ReadingNookFirebase) return;
+    if (firebaseAuthSubscribed) return;
+    if (!window.ReadingNookFirebase || typeof window.ReadingNookFirebase.subscribeAuth !== 'function') {
+        ensureFirebaseClientLoaded().catch(() => {
+            // Will retry automatically if the user clicks Continue with Google
+        });
+        return;
+    }
+    firebaseAuthSubscribed = true;
     window.ReadingNookFirebase.subscribeAuth(async fbUser => {
         if (!fbUser) {
             if (authProvider === 'google') {
@@ -1929,11 +3104,6 @@ function initFirebaseAuthListener() {
 }
 
 async function handleGoogleLogin() {
-    if (!window.ReadingNookFirebase) {
-        showAuthError('Google Sign-In is still initializing. Please try again.');
-        return;
-    }
-
     clearAuthError();
     const googleBtn = document.getElementById('google-login-btn');
     const originalHtml = googleBtn.innerHTML;
@@ -1941,7 +3111,12 @@ async function handleGoogleLogin() {
     googleBtn.textContent = 'Connecting to Google...';
 
     try {
-        const user = await window.ReadingNookFirebase.signInWithGoogle();
+        const fb = await ensureFirebaseClientLoaded();
+        if (fb.initError) {
+            showAuthError(`Google Sign-In could not initialize: ${fb.initError}`);
+            return;
+        }
+        const user = await fb.signInWithGoogle();
         closeAuthModal();
         showToast(`Signed in as ${user.displayName || user.email || 'Reader'}.`);
     } catch (err) {
@@ -1950,8 +3125,10 @@ async function handleGoogleLogin() {
             clearAuthError();
         } else if (code === 'auth/popup-blocked') {
             showAuthError('Popup was blocked by your browser. Please allow popups and try again.');
+        } else if (code === 'auth/unauthorized-domain') {
+            showAuthError('This app URL is not yet authorized for Google Sign-In in Firebase Authentication.');
         } else {
-            showAuthError('Could not sign in with Google right now. Please try again.');
+            showAuthError(err?.message && !code ? err.message : 'Could not sign in with Google right now. Please try again.');
         }
     } finally {
         googleBtn.disabled = false;
@@ -2122,6 +3299,7 @@ function getSortedFilteredBooks() {
             formatLabel,
             book.releaseStatus || '',
             ...(book.genres || []),
+            ...(book.tropes || []),
             book.note || ''
         ].join(' ').toLowerCase();
         return haystack.includes(query);
@@ -2291,11 +3469,38 @@ function renderBookCard(book) {
             ? `<span class="meta-sep" aria-hidden="true">·</span><span class="book-release-state is-hiatus">Hiatus</span>`
             : '';
 
-    const ratingHtml = book.status === 'read' && book.rating
-        ? `<span class="meta-sep" aria-hidden="true">·</span><button type="button" class="rating-inline-btn" onclick="openRatingModal(${book.id})">${book.rating}/5 ${escapeHtml(RATING_LABELS[book.rating] || '')}</button>`
+    const ratingVal = normalizeHalfStar(book.rating);
+    const ratingStarType = ratingVal > 0 && !Number.isInteger(ratingVal) ? 'half' : 'full';
+    const ratingHtml = book.status === 'read' && ratingVal > 0
+        ? `<span class="meta-sep" aria-hidden="true">·</span><button type="button" class="rating-inline-btn" onclick="openRatingModal(${book.id})">${buildStarSvgHtml(ratingStarType, 'inline-star-svg')}${formatRatingNumber(ratingVal)}/5 ${escapeHtml(RATING_LABELS[ratingVal] || '')}</button>`
         : '';
 
     const progressHtml = buildBookProgressHtml(book);
+
+    const extraParts = [];
+    const startedLabel = formatIsoDateShort(book.startedDate);
+    const finishedLabel = formatIsoDateShort(book.finishedDate);
+    const durationLabel = computeReadingDurationLabel(book.startedDate, book.finishedDate);
+    if (book.status === 'read' && finishedLabel) {
+        extraParts.push(`Finished ${finishedLabel}`);
+    } else if (startedLabel) {
+        extraParts.push(`Started ${startedLabel}`);
+    }
+    if (durationLabel && book.status === 'read') {
+        extraParts.push(durationLabel);
+    }
+    if (Number(book.rereadCount) > 0) {
+        extraParts.push(`Re-read ×${Math.floor(Number(book.rereadCount))}`);
+    }
+    const extraDatesHtml = extraParts.length
+        ? `<div class="book-extra-meta">
+            ${extraParts.map(p => `<span>${escapeHtml(p)}</span>`).join('<span class="meta-sep" aria-hidden="true">·</span>')}
+        </div>`
+        : '';
+
+    const tropesHtml = Array.isArray(book.tropes) && book.tropes.length
+        ? `<div class="book-extra-meta"><span class="book-tropes-label">Tropes:</span><span>${book.tropes.map(escapeHtml).join(' · ')}</span></div>`
+        : '';
 
     const noteHtml = book.note
         ? `<p class="book-note">"${escapeHtml(book.note)}"</p>`
@@ -2316,6 +3521,8 @@ function renderBookCard(book) {
                     ${ratingHtml}
                 </div>
                 ${progressHtml}
+                ${extraDatesHtml}
+                ${tropesHtml}
                 ${noteHtml}
             </div>
             <div class="book-actions">
@@ -2323,6 +3530,83 @@ function renderBookCard(book) {
             </div>
         </article>
     `;
+}
+
+function syncReadViewButtons() {
+    const cardsBtn = document.getElementById('read-view-cards');
+    const spinesBtn = document.getElementById('read-view-spines');
+    const isSpines = readShelfView === 'spines';
+    if (cardsBtn) {
+        cardsBtn.classList.toggle('active', !isSpines);
+        cardsBtn.setAttribute('aria-pressed', String(!isSpines));
+    }
+    if (spinesBtn) {
+        spinesBtn.classList.toggle('active', isSpines);
+        spinesBtn.setAttribute('aria-pressed', String(isSpines));
+    }
+}
+
+function setReadShelfView(mode) {
+    readShelfView = mode === 'spines' ? 'spines' : 'cards';
+    localStorage.setItem(READ_VIEW_KEY, readShelfView);
+    syncReadViewButtons();
+    updateUI();
+}
+
+function hashStringToIndex(str, modulo) {
+    let hash = 0;
+    const text = String(str || '');
+    for (let i = 0; i < text.length; i++) {
+        hash = ((hash << 5) - hash) + text.charCodeAt(i);
+        hash |= 0;
+    }
+    return Math.abs(hash) % modulo;
+}
+
+function renderBookshelfSpines(books) {
+    const rowSize = 14;
+    const rows = [];
+    for (let i = 0; i < books.length; i += rowSize) {
+        rows.push(books.slice(i, i + rowSize));
+    }
+
+    const rowsHtml = rows.map(rowBooks => {
+        const spinesHtml = rowBooks.map(book => {
+            const palette = SPINE_PALETTES[hashStringToIndex(`${book.title}${book.author}`, SPINE_PALETTES.length)];
+            const titleLen = (book.title || '').length;
+            const widthPx = Math.min(54, Math.max(36, 36 + (titleLen % 16)));
+            const heightPx = Math.min(208, Math.max(166, 170 + (hashStringToIndex(book.id, 38))));
+            const ratingVal = normalizeHalfStar(book.rating);
+            const ratingMark = ratingVal > 0 ? `★${formatRatingNumber(ratingVal)}` : '';
+            const rereadMark = Number(book.rereadCount) > 0 ? `×${Math.floor(Number(book.rereadCount))}` : '';
+            const tooltip = `${book.title} — ${book.author || 'Unknown Author'}${ratingVal > 0 ? ` (${formatRatingNumber(ratingVal)}/5)` : ''}`;
+
+            return `<button
+                type="button"
+                class="book-spine"
+                style="--spine-bg: ${palette.bg}; --spine-ink: ${palette.ink}; width: ${widthPx}px; height: ${heightPx}px;"
+                onclick="openEditModal(${book.id})"
+                title="${escapeHtml(tooltip)}"
+                aria-label="${escapeHtml(tooltip)}"
+            >
+                <span class="spine-title">${escapeHtml(book.title)}</span>
+                <span class="spine-footer">
+                    ${ratingMark ? `<span>${escapeHtml(ratingMark)}</span>` : ''}
+                    ${rereadMark ? `<span>${escapeHtml(rereadMark)}</span>` : ''}
+                </span>
+            </button>`;
+        }).join('');
+
+        return `<div class="bookshelf-row-wrap">
+            <div class="bookshelf-row">${spinesHtml}</div>
+            <div class="bookshelf-plank" aria-hidden="true"></div>
+        </div>`;
+    }).join('');
+
+    return `<div class="bookshelf-case">
+        ${rowsHtml}
+        <p class="bookshelf-caption">Click any spine to inspect details, journal notes, or cast &amp; lore.</p>
+    </div>`;
 }
 
 function updateUI({ persist = false } = {}) {
@@ -2350,9 +3634,13 @@ function updateUI({ persist = false } = {}) {
         const container = document.getElementById(`${shelf}-content`);
         const countEl = document.getElementById(`count-${shelf}`);
         countEl.textContent = items.length;
-        container.innerHTML = items.length
-            ? items.map(renderBookCard).join('')
-            : `<p class="empty-shelf-note">${emptyCopy[shelf]}</p>`;
+        if (!items.length) {
+            container.innerHTML = `<p class="empty-shelf-note">${emptyCopy[shelf]}</p>`;
+        } else if (shelf === 'read' && readShelfView === 'spines') {
+            container.innerHTML = renderBookshelfSpines(items);
+        } else {
+            container.innerHTML = items.map(renderBookCard).join('');
+        }
     });
 
     // Global Stats (always reflect full library, not temporary search)
@@ -2446,10 +3734,299 @@ function renderFormatDistributionChart() {
     window.ReadingNookFormatChart.render(container, {
         books: library,
         activeFormat: activeFormatFilter,
-        isDark: document.body.classList.contains('dark-mode'),
+        isDark: isDarkThemeActive(),
         onSelectFormat: toggleFormatFilterFromChart,
     });
 }
+
+/* ==========================================================================
+   Book Reading Milestones (Edit Modal · Firestore Subcollection + Local Fallback)
+   ========================================================================== */
+function stopBookMilestonesSubscription() {
+    if (typeof unsubscribeBookMilestones === 'function') {
+        unsubscribeBookMilestones();
+        unsubscribeBookMilestones = null;
+    }
+}
+
+function loadLocalMilestonesMap() {
+    try {
+        const raw = localStorage.getItem(MILESTONES_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveLocalMilestonesMap(map) {
+    try {
+        localStorage.setItem(MILESTONES_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // Ignore storage quota issues gracefully
+    }
+}
+
+function getLocalBookMilestones(bookId) {
+    const map = loadLocalMilestonesMap();
+    const list = map[String(bookId)];
+    if (!Array.isArray(list)) return [];
+    return [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+function setLocalBookMilestones(bookId, entries) {
+    const map = loadLocalMilestonesMap();
+    map[String(bookId)] = entries;
+    saveLocalMilestonesMap(map);
+}
+
+function deleteLocalBookMilestones(bookId) {
+    const map = loadLocalMilestonesMap();
+    if (Object.prototype.hasOwnProperty.call(map, String(bookId))) {
+        delete map[String(bookId)];
+        saveLocalMilestonesMap(map);
+    }
+}
+
+function clearMilestoneCelebrationHighlight() {
+    if (milestoneCelebrateTimer) {
+        clearTimeout(milestoneCelebrateTimer);
+        milestoneCelebrateTimer = null;
+    }
+    freshlyCelebratedMilestoneId = null;
+}
+
+function resetEditMilestones() {
+    stopBookMilestonesSubscription();
+    clearMilestoneCelebrationHighlight();
+    bookMilestones = [];
+    milestonesLoading = false;
+    pendingDeleteMilestoneId = null;
+
+    const titleInput = document.getElementById('milestone-title-input');
+    const dateInput = document.getElementById('milestone-date-input');
+    const noteInput = document.getElementById('milestone-note-input');
+    if (titleInput) titleInput.value = '';
+    if (dateInput) dateInput.value = getTodayIsoDate();
+    if (noteInput) noteInput.value = '';
+}
+
+function initEditMilestones(bookId) {
+    resetEditMilestones();
+
+    const useFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.subscribeBookMilestones === 'function';
+
+    if (useFirestore) {
+        milestonesLoading = true;
+        renderBookMilestones();
+        unsubscribeBookMilestones = window.ReadingNookFirebase.subscribeBookMilestones(
+            currentUser.id,
+            bookId,
+            entries => {
+                milestonesLoading = false;
+                bookMilestones = entries;
+                renderBookMilestones();
+            },
+            err => {
+                milestonesLoading = false;
+                bookMilestones = [];
+                renderBookMilestones();
+                showToast(formatSyncError(err));
+            }
+        );
+    } else {
+        bookMilestones = getLocalBookMilestones(bookId);
+        milestonesLoading = false;
+        renderBookMilestones();
+    }
+}
+
+function applyMilestonePreset(presetText) {
+    const input = document.getElementById('milestone-title-input');
+    if (!input) return;
+    input.value = String(presetText || '').slice(0, 120);
+    input.focus();
+    const len = input.value.length;
+    if (typeof input.setSelectionRange === 'function') {
+        input.setSelectionRange(len, len);
+    }
+}
+
+function triggerMilestoneHighlight(milestoneId) {
+    clearMilestoneCelebrationHighlight();
+    freshlyCelebratedMilestoneId = milestoneId;
+    milestoneCelebrateTimer = setTimeout(() => {
+        freshlyCelebratedMilestoneId = null;
+        milestoneCelebrateTimer = null;
+        renderBookMilestones();
+    }, 1600);
+}
+
+async function handleMilestoneSubmit(event) {
+    event.preventDefault();
+    if (!editingBookId) return;
+
+    const titleInput = document.getElementById('milestone-title-input');
+    const dateInput = document.getElementById('milestone-date-input');
+    const noteInput = document.getElementById('milestone-note-input');
+    const saveBtn = document.getElementById('milestone-save-btn');
+
+    const title = (titleInput?.value || '').trim().slice(0, 120);
+    const achievedDate = normalizeIsoDateInput(dateInput?.value || '') || getTodayIsoDate();
+    const note = (noteInput?.value || '').trim().slice(0, 240);
+
+    if (!title) {
+        titleInput?.focus();
+        return;
+    }
+
+    const useFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.createMilestoneEntry === 'function';
+
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving...';
+    }
+
+    try {
+        let createdId = null;
+        if (useFirestore) {
+            const created = await window.ReadingNookFirebase.createMilestoneEntry(
+                currentUser.id,
+                editingBookId,
+                { title, achievedDate, note }
+            );
+            createdId = created?.id || null;
+        } else {
+            const now = Date.now();
+            const entry = {
+                id: `m_${now}_${Math.random().toString(36).slice(2, 7)}`,
+                bookId: String(editingBookId),
+                title,
+                achievedDate,
+                note,
+                createdAt: now,
+                updatedAt: now
+            };
+            createdId = entry.id;
+            bookMilestones = [entry, ...bookMilestones];
+            setLocalBookMilestones(editingBookId, bookMilestones);
+        }
+
+        if (titleInput) titleInput.value = '';
+        if (noteInput) noteInput.value = '';
+        if (dateInput) dateInput.value = getTodayIsoDate();
+        pendingDeleteMilestoneId = null;
+
+        if (createdId) {
+            triggerMilestoneHighlight(createdId);
+        }
+        renderBookMilestones();
+        showToast(`Celebrated: "${title}"!`);
+    } catch (err) {
+        showToast(formatSyncError(err));
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Celebrate';
+        }
+    }
+}
+
+function requestDeleteMilestone(milestoneId) {
+    pendingDeleteMilestoneId = milestoneId;
+    renderBookMilestones();
+}
+
+function cancelDeleteMilestone() {
+    pendingDeleteMilestoneId = null;
+    renderBookMilestones();
+}
+
+async function confirmDeleteMilestone(milestoneId) {
+    if (!editingBookId || !milestoneId) return;
+
+    const useFirestore = authProvider === 'google'
+        && currentUser
+        && window.ReadingNookFirebase
+        && typeof window.ReadingNookFirebase.deleteMilestoneEntry === 'function';
+
+    try {
+        if (useFirestore) {
+            await window.ReadingNookFirebase.deleteMilestoneEntry(currentUser.id, editingBookId, milestoneId);
+        } else {
+            bookMilestones = bookMilestones.filter(m => m.id !== milestoneId);
+            setLocalBookMilestones(editingBookId, bookMilestones);
+        }
+        pendingDeleteMilestoneId = null;
+        renderBookMilestones();
+        showToast('Milestone removed.');
+    } catch (err) {
+        showToast(formatSyncError(err));
+    }
+}
+
+function renderBookMilestones() {
+    const listEl = document.getElementById('milestones-list');
+    const countEl = document.getElementById('milestones-count-label');
+    if (!listEl) return;
+
+    const total = bookMilestones.length;
+    if (countEl) {
+        countEl.textContent = milestonesLoading && !total
+            ? 'Loading...'
+            : total === 0
+                ? 'None yet'
+                : `${total} celebrated`;
+    }
+
+    if (milestonesLoading && !total) {
+        listEl.innerHTML = '<div class="milestones-empty">Loading milestones...</div>';
+        return;
+    }
+
+    if (!total) {
+        listEl.innerHTML = '<div class="milestones-empty">No milestones yet — pick a suggestion above or log your own reading win.</div>';
+        return;
+    }
+
+    listEl.innerHTML = bookMilestones.map(m => {
+        const safeIdAttr = escapeHtml(String(m.id || '')).replace(/'/g, '&#39;');
+        const dateLabel = formatIsoDateShort(m.achievedDate) || formatJournalTimestamp(m.createdAt);
+        const isFresh = freshlyCelebratedMilestoneId && m.id === freshlyCelebratedMilestoneId;
+        const isDeleting = pendingDeleteMilestoneId === m.id;
+        const noteHtml = m.note
+            ? `<p class="milestone-item-note">${escapeHtml(m.note)}</p>`
+            : '';
+
+        const actionsHtml = isDeleting
+            ? `<div class="milestone-item-actions">
+                    <button type="button" class="text-action text-action-danger" onclick="confirmDeleteMilestone('${safeIdAttr}')">Confirm</button>
+                    <button type="button" class="text-action" onclick="cancelDeleteMilestone()">Cancel</button>
+               </div>`
+            : `<div class="milestone-item-actions">
+                    <button type="button" class="text-action" onclick="requestDeleteMilestone('${safeIdAttr}')" aria-label="Remove milestone ${escapeHtml(m.title)}">Remove</button>
+               </div>`;
+
+        return `<article class="milestone-item${isFresh ? ' is-fresh' : ''}">
+            <span class="milestone-emblem" aria-hidden="true">✦</span>
+            <div class="milestone-item-body">
+                <div class="milestone-item-top">
+                    <span class="milestone-item-title">${escapeHtml(m.title)}</span>
+                    <span class="milestone-item-date">${escapeHtml(dateLabel)}</span>
+                </div>
+                ${noteHtml}
+                ${actionsHtml}
+            </div>
+        </article>`;
+    }).join('');
+}
+
 
 /* ==========================================================================
    Shareable Pastel Favorites Card
@@ -3611,6 +5188,7 @@ function resetReadingTimer() {
    ========================================================================== */
 initGenrePicker();
 handleComposerFormatChange();
+syncReadViewButtons();
 applyTheme(localStorage.getItem(THEME_KEY) || 'light');
 updateAuthUI();
 updateUI();

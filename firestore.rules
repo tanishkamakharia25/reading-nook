@@ -39,6 +39,10 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.+'));
     }
 
+    function isValidDateOrEmpty(val) {
+      return val is string && val.size() <= 10 && (val == '' || val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+
     function isValidAvatarId(val) {
       return val is string
         && val.size() >= 1
@@ -52,16 +56,68 @@ service cloud.firestore {
 
     function isValidFormat(val) {
       return val is string
+        && val.size() >= 1
+        && val.size() <= 24
         && val in ['novel', 'webnovel', 'light-novel', 'manhwa', 'manhua', 'manga'];
     }
 
     function isValidReleaseStatus(val) {
       return val is string
+        && val.size() >= 1
+        && val.size() <= 16
         && val in ['completed', 'ongoing', 'hiatus'];
     }
 
     function isValidProgressValue(val) {
       return val is int && val >= 0 && val <= 99999;
+    }
+
+    function isValidRereadCount(val) {
+      return val is int && val >= 0 && val <= 99;
+    }
+
+    function isValidHalfStarRating(val) {
+      return val is number
+        && val in [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+    }
+
+    function isValidGenresList(listVal) {
+      return listVal is list
+        && listVal.size() >= 1
+        && listVal.size() <= 6
+        && listVal[0] is string
+        && listVal.hasOnly([
+          // Core Fiction & Moods
+          'Literary Fiction', 'Contemporary', 'Historical', 'Mystery',
+          'Thriller', 'Horror', 'Psychological', 'Non-Fiction',
+          // Speculative & Action
+          'Fantasy', 'Sci-Fi', 'Action', 'Supernatural', 'Dark Fantasy',
+          'Isekai / Regression', 'Murim / Martial Arts',
+          'Xianxia / Cultivation', 'System / LitRPG',
+          // Romance & Slice of Life
+          'Romance', 'Romantasy', 'Historical Romance',
+          'Slice of Life', 'Comedy', 'Drama', 'BL / GL',
+          // Legacy labels preserved for older saved books
+          'Fiction', 'Academic', 'Dark', 'Manhwa', 'Manhua'
+        ]);
+    }
+
+    function isValidTropesList(listVal) {
+      return listVal is list
+        && listVal.size() <= 6
+        && listVal.hasOnly([
+          'Found Family', 'Slow Burn', 'Enemies to Lovers', 'Friends to Lovers',
+          'Grumpy x Sunshine', 'Forced Proximity', 'Second Chance', 'Morally Grey',
+          'Unreliable Narrator', 'Chosen One', 'Political Intrigue', 'Time Loop',
+          'Academic Rivals', 'Overpowered MC', 'Revenge Arc', 'Cozy & Low-Stakes'
+        ]);
+    }
+
+    function isValidLoreCategory(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 20
+        && val in ['character', 'faction', 'place', 'term'];
     }
 
     // =========================================================================
@@ -95,7 +151,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'author', 'format', 'isSeries', 'releaseStatus',
           'progressCurrent', 'progressTotal', 'cover', 'shopUrl',
-          'genres', 'status', 'rating', 'note', 'createdAt', 'updatedAt'
+          'genres', 'tropes', 'status', 'rating', 'note',
+          'startedDate', 'finishedDate', 'rereadCount', 'isPublic',
+          'createdAt', 'updatedAt'
         ])
         && data.id is int
         && data.id >= 1
@@ -119,31 +177,19 @@ service cloud.firestore {
         && data.shopUrl.size() >= 9
         && data.shopUrl.size() <= 500
         && data.shopUrl.matches('^https://.+')
-        && data.genres is list
-        && data.genres.size() >= 1
-        && data.genres.size() <= 6
-        && data.genres[0] is string
-        && data.genres.hasOnly([
-          // Core Fiction & Moods
-          'Literary Fiction', 'Contemporary', 'Historical', 'Mystery',
-          'Thriller', 'Horror', 'Psychological', 'Non-Fiction',
-          // Speculative & Action
-          'Fantasy', 'Sci-Fi', 'Action', 'Supernatural', 'Dark Fantasy',
-          'Isekai / Regression', 'Murim / Martial Arts',
-          'Xianxia / Cultivation', 'System / LitRPG',
-          // Romance & Slice of Life
-          'Romance', 'Romantasy', 'Historical Romance',
-          'Slice of Life', 'Comedy', 'Drama', 'BL / GL',
-          // Legacy labels preserved for older saved books
-          'Fiction', 'Academic', 'Dark', 'Manhwa', 'Manhua'
-        ])
+        && isValidGenresList(data.genres)
+        && (!('tropes' in data) || isValidTropesList(data.tropes))
         && data.status is string
+        && data.status.size() >= 1
+        && data.status.size() <= 16
         && data.status in ['tbr', 'reading', 'read', 'dnf']
-        && data.rating is int
-        && data.rating >= 0
-        && data.rating <= 5
+        && isValidHalfStarRating(data.rating)
         && data.note is string
         && data.note.size() <= 140
+        && (!('startedDate' in data) || isValidDateOrEmpty(data.startedDate))
+        && (!('finishedDate' in data) || isValidDateOrEmpty(data.finishedDate))
+        && (!('rereadCount' in data) || isValidRereadCount(data.rereadCount))
+        && (!('isPublic' in data) || data.isPublic is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -164,12 +210,16 @@ service cloud.firestore {
 
     function isShelfMoveAction() {
       return isBookImmutablePreserved()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'startedDate', 'finishedDate', 'rereadCount', 'isPublic', 'updatedAt'
+        ]);
     }
 
     function isRateAndReviewAction() {
       return isBookImmutablePreserved()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rating', 'note', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'rating', 'note', 'finishedDate', 'rereadCount', 'isPublic', 'updatedAt'
+        ]);
     }
 
     function isCoverUpdateAction() {
@@ -181,12 +231,146 @@ service cloud.firestore {
       return isBookImmutablePreserved()
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'format', 'isSeries', 'releaseStatus',
-          'progressCurrent', 'progressTotal', 'genres', 'shopUrl', 'updatedAt'
+          'progressCurrent', 'progressTotal', 'genres', 'tropes',
+          'shopUrl', 'startedDate', 'finishedDate', 'rereadCount',
+          'isPublic', 'rating', 'note', 'updatedAt'
         ]);
     }
 
     // =========================================================================
-    // Collection: /users/{userId}
+    // Validation Blueprint: JournalEntry
+    // =========================================================================
+    function isValidJournalEntry(data, userId, bookId, entryId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'bookId', 'heading', 'marker', 'body', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'bookId', 'heading', 'marker', 'body', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id.size() >= 1
+        && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id == entryId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.bookId is string
+        && isValidId(data.bookId)
+        && data.bookId == bookId
+        && data.heading is string
+        && data.heading.size() <= 120
+        && data.marker is string
+        && data.marker.size() <= 48
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isJournalEditAction() {
+      return incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'heading', 'marker', 'body', 'updatedAt'
+        ]);
+    }
+
+    // =========================================================================
+    // Validation Blueprint: LoreEntry
+    // =========================================================================
+    function isValidLoreEntry(data, userId, bookId, loreId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'bookId', 'name', 'category', 'role', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'bookId', 'name', 'category', 'role', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id.size() >= 1
+        && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id == loreId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.bookId is string
+        && isValidId(data.bookId)
+        && data.bookId == bookId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && isValidLoreCategory(data.category)
+        && data.role is string
+        && data.role.size() <= 80
+        && data.notes is string
+        && data.notes.size() <= 1500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isLoreEditAction() {
+      return incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'role', 'notes', 'updatedAt'
+        ]);
+    }
+
+    // =========================================================================
+    // Validation Blueprint: MilestoneEntry
+    // =========================================================================
+    function isValidMilestoneEntry(data, userId, bookId, milestoneId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'bookId', 'title', 'achievedDate', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'bookId', 'title', 'achievedDate', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id.size() >= 1
+        && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id == milestoneId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.bookId is string
+        && isValidId(data.bookId)
+        && data.bookId == bookId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && isValidDateOrEmpty(data.achievedDate)
+        && data.note is string
+        && data.note.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isMilestoneEditAction() {
+      return incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'achievedDate', 'note', 'updatedAt'
+        ]);
+    }
+
+    // =========================================================================
+    // Collection: /users/{userId} (Strictly Private)
     // =========================================================================
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerifiedOwner(userId);
@@ -212,7 +396,7 @@ service cloud.firestore {
         allow get: if isValidId(userId)
           && isValidId(bookId)
           && isVerifiedOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isValidId(userId)
           && isVerifiedOwner(userId)
@@ -241,6 +425,120 @@ service cloud.firestore {
           && isValidId(bookId)
           && isVerifiedOwner(userId)
           && existing().ownerId == request.auth.uid;
+
+        // =====================================================================
+        // Subcollection: /users/{userId}/books/{bookId}/journal/{entryId}
+        // =====================================================================
+        match /journal/{entryId} {
+          allow get: if isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(entryId)
+            && isVerifiedOwner(userId)
+            && (resource == null || existing().ownerId == request.auth.uid);
+
+          allow list: if isValidId(userId)
+            && isValidId(bookId)
+            && isVerifiedOwner(userId)
+            && existing().ownerId == request.auth.uid;
+
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(entryId)
+            && isValidJournalEntry(incoming(), userId, bookId, entryId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId));
+
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(entryId)
+            && isValidJournalEntry(incoming(), userId, bookId, entryId)
+            && isJournalEditAction();
+
+          allow delete: if isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(entryId)
+            && isVerifiedOwner(userId)
+            && existing().ownerId == request.auth.uid;
+        }
+
+        // =====================================================================
+        // Subcollection: /users/{userId}/books/{bookId}/lore/{loreId}
+        // =====================================================================
+        match /lore/{loreId} {
+          allow get: if isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(loreId)
+            && isVerifiedOwner(userId)
+            && (resource == null || existing().ownerId == request.auth.uid);
+
+          allow list: if isValidId(userId)
+            && isValidId(bookId)
+            && isVerifiedOwner(userId)
+            && existing().ownerId == request.auth.uid;
+
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(loreId)
+            && isValidLoreEntry(incoming(), userId, bookId, loreId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId));
+
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(loreId)
+            && isValidLoreEntry(incoming(), userId, bookId, loreId)
+            && isLoreEditAction();
+
+          allow delete: if isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(loreId)
+            && isVerifiedOwner(userId)
+            && existing().ownerId == request.auth.uid;
+        }
+
+        // =====================================================================
+        // Subcollection: /users/{userId}/books/{bookId}/milestones/{milestoneId}
+        // =====================================================================
+        match /milestones/{milestoneId} {
+          allow get: if isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(milestoneId)
+            && isVerifiedOwner(userId)
+            && (resource == null || existing().ownerId == request.auth.uid);
+
+          allow list: if isValidId(userId)
+            && isValidId(bookId)
+            && isVerifiedOwner(userId)
+            && existing().ownerId == request.auth.uid;
+
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(milestoneId)
+            && isValidMilestoneEntry(incoming(), userId, bookId, milestoneId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId));
+
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(milestoneId)
+            && isValidMilestoneEntry(incoming(), userId, bookId, milestoneId)
+            && isMilestoneEditAction();
+
+          allow delete: if isValidId(userId)
+            && isValidId(bookId)
+            && isValidId(milestoneId)
+            && isVerifiedOwner(userId)
+            && existing().ownerId == request.auth.uid;
+        }
       }
     }
   }

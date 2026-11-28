@@ -10,7 +10,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -63,20 +63,36 @@
                         <span>Reading Mode</span>
                     </button>
                     <button type="button" class="btn-secondary btn-compact" onclick="shareShelf()">Share Favorites</button>
-                    <div class="theme-switch" role="group" aria-label="Color theme">
-                        <button type="button" class="theme-switch-btn active" id="theme-btn-light" onclick="setTheme('light')" aria-pressed="true">
+                    <div class="theme-picker-wrap" id="theme-picker-wrap">
+                        <button type="button" class="btn-secondary btn-compact theme-trigger-btn" id="theme-menu-btn" aria-haspopup="menu" aria-expanded="false" onclick="toggleThemeMenu(event)">
+                            <span class="theme-trigger-swatch" id="theme-trigger-swatch" aria-hidden="true"></span>
+                            <span id="theme-trigger-label">Light</span>
                             <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                                <circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.6"/>
-                                <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                                <path d="M5.5 8L10 12.25L14.5 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
                             </svg>
-                            <span>Light</span>
                         </button>
-                        <button type="button" class="theme-switch-btn" id="theme-btn-dark" onclick="setTheme('dark')" aria-pressed="false">
-                            <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                                <path d="M16.2 12.2A6.5 6.5 0 0 1 7.8 3.8a6.5 6.5 0 1 0 8.4 8.4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-                            </svg>
-                            <span>Dark</span>
-                        </button>
+                        <div class="theme-popover hidden" id="theme-popover" role="menu" aria-label="Choose bookish theme">
+                            <button type="button" role="menuitemradio" class="theme-option-btn active" data-theme-opt="light" aria-checked="true" onclick="setTheme('light')">
+                                <span class="theme-swatch-pair" aria-hidden="true"><span style="background:#FAF7F5"></span><span style="background:#B86B82"></span></span>
+                                <span class="theme-opt-text"><strong>Light</strong><span>Warm gallery stone</span></span>
+                            </button>
+                            <button type="button" role="menuitemradio" class="theme-option-btn" data-theme-opt="parchment" aria-checked="false" onclick="setTheme('parchment')">
+                                <span class="theme-swatch-pair" aria-hidden="true"><span style="background:#F5EFE4"></span><span style="background:#9E5338"></span></span>
+                                <span class="theme-opt-text"><strong>Warm Parchment</strong><span>Cream paper &amp; sepia ink</span></span>
+                            </button>
+                            <button type="button" role="menuitemradio" class="theme-option-btn" data-theme-opt="sage" aria-checked="false" onclick="setTheme('sage')">
+                                <span class="theme-swatch-pair" aria-hidden="true"><span style="background:#EFF3EE"></span><span style="background:#4B755D"></span></span>
+                                <span class="theme-opt-text"><strong>Sage Library</strong><span>Quiet botanical study</span></span>
+                            </button>
+                            <button type="button" role="menuitemradio" class="theme-option-btn" data-theme-opt="candlelight" aria-checked="false" onclick="setTheme('candlelight')">
+                                <span class="theme-swatch-pair" aria-hidden="true"><span style="background:#1A1512"></span><span style="background:#DDA15E"></span></span>
+                                <span class="theme-opt-text"><strong>Candlelight</strong><span>Warm evening study</span></span>
+                            </button>
+                            <button type="button" role="menuitemradio" class="theme-option-btn" data-theme-opt="dark" aria-checked="false" onclick="setTheme('dark')">
+                                <span class="theme-swatch-pair" aria-hidden="true"><span style="background:#16131C"></span><span style="background:#E4A3B6"></span></span>
+                                <span class="theme-opt-text"><strong>Midnight</strong><span>Deep slate &amp; soft rose</span></span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -287,18 +303,21 @@
                 </div>
 
                 <!-- Shelf Sections -->
-                <div class="shelves-stack">
+                <div class="shelves-stack" id="personal-shelves-stack">
                     <section class="shelf-section" id="section-tbr" data-shelf="tbr">
-                        <button type="button" class="section-header" aria-expanded="true" onclick="toggleSection(this)">
-                            <span class="section-heading-group">
-                                <span class="shelf-swatch swatch-tbr" aria-hidden="true"></span>
-                                <span class="section-title">tbr.</span>
-                                <span class="section-count mono-num" id="count-tbr">0</span>
-                            </span>
-                            <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                                <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                            </svg>
-                        </button>
+                        <div class="section-header-row">
+                            <button type="button" class="section-header" aria-expanded="true" onclick="toggleSection(this)">
+                                <span class="section-heading-group">
+                                    <span class="shelf-swatch swatch-tbr" aria-hidden="true"></span>
+                                    <span class="section-title">tbr.</span>
+                                    <span class="section-count mono-num" id="count-tbr">0</span>
+                                </span>
+                                <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                    <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <button type="button" class="btn-secondary btn-compact section-inline-action" onclick="openTbrJarModal()" title="Draw a surprise next read from your TBR">TBR Jar</button>
+                        </div>
                         <div id="tbr-content" class="section-content"></div>
                     </section>
 
@@ -317,16 +336,22 @@
                     </section>
 
                     <section class="shelf-section" id="section-read" data-shelf="read">
-                        <button type="button" class="section-header" aria-expanded="true" onclick="toggleSection(this)">
-                            <span class="section-heading-group">
-                                <span class="shelf-swatch swatch-read" aria-hidden="true"></span>
-                                <span class="section-title">already read.</span>
-                                <span class="section-count mono-num" id="count-read">0</span>
-                            </span>
-                            <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                                <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                            </svg>
-                        </button>
+                        <div class="section-header-row">
+                            <button type="button" class="section-header" aria-expanded="true" onclick="toggleSection(this)">
+                                <span class="section-heading-group">
+                                    <span class="shelf-swatch swatch-read" aria-hidden="true"></span>
+                                    <span class="section-title">already read.</span>
+                                    <span class="section-count mono-num" id="count-read">0</span>
+                                </span>
+                                <svg class="chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                    <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <div class="segmented-tabs shelf-view-toggle" role="group" aria-label="Already Read layout">
+                                <button type="button" class="tab-btn active" id="read-view-cards" onclick="setReadShelfView('cards')" aria-pressed="true">Cards</button>
+                                <button type="button" class="tab-btn" id="read-view-spines" onclick="setReadShelfView('spines')" aria-pressed="false">Bookshelf</button>
+                            </div>
+                        </div>
                         <div id="read-content" class="section-content"></div>
                     </section>
 
@@ -361,27 +386,27 @@
             </div>
             <p id="rating-book-subtitle" class="modal-subtitle"></p>
 
-            <div class="star-picker" role="radiogroup" aria-label="Book rating">
-                <button type="button" class="star-option" data-rating="1" onclick="selectRating(1)">
-                    <span class="star-num mono-num">1</span>
-                    <span class="star-desc">Disliked</span>
-                </button>
-                <button type="button" class="star-option" data-rating="2" onclick="selectRating(2)">
-                    <span class="star-num mono-num">2</span>
-                    <span class="star-desc">Not for me</span>
-                </button>
-                <button type="button" class="star-option" data-rating="3" onclick="selectRating(3)">
-                    <span class="star-num mono-num">3</span>
-                    <span class="star-desc">Decent</span>
-                </button>
-                <button type="button" class="star-option" data-rating="4" onclick="selectRating(4)">
-                    <span class="star-num mono-num">4</span>
-                    <span class="star-desc">Great</span>
-                </button>
-                <button type="button" class="star-option active" data-rating="5" onclick="selectRating(5)">
-                    <span class="star-num mono-num">5</span>
-                    <span class="star-desc">Perfection</span>
-                </button>
+            <div class="half-star-widget">
+                <div id="half-star-picker" class="half-star-picker" role="radiogroup" aria-label="Half-star book rating"></div>
+                <div class="half-star-controls">
+                    <button type="button" class="btn-subtle btn-compact mono-num" onclick="stepModalRating(-0.5)" aria-label="Decrease rating by half a star">−0.5</button>
+                    <span id="rating-value-readout" class="rating-value-readout">5.0 / 5 · Perfection</span>
+                    <button type="button" class="btn-subtle btn-compact mono-num" onclick="stepModalRating(0.5)" aria-label="Increase rating by half a star">+0.5</button>
+                </div>
+            </div>
+
+            <div class="field-row-2 rating-dates-row">
+                <div class="field-group">
+                    <label for="rating-finished-date" class="field-label">Finished date</label>
+                    <input type="date" id="rating-finished-date">
+                </div>
+                <div class="field-group">
+                    <label for="rating-reread-count" class="field-label">Re-reads logged</label>
+                    <div class="reread-input-row">
+                        <input type="number" id="rating-reread-count" min="0" max="99" step="1" value="0">
+                        <button type="button" class="btn-secondary btn-compact" onclick="incrementRatingReread()">+1 Re-read</button>
+                    </div>
+                </div>
             </div>
 
             <div class="field-group modal-note-field">
@@ -596,6 +621,21 @@
                     </div>
                 </div>
 
+                <div class="field-row-3 edit-dates-row">
+                    <div class="field-group">
+                        <label for="edit-started-date" class="field-label">Started</label>
+                        <input type="date" id="edit-started-date">
+                    </div>
+                    <div class="field-group">
+                        <label for="edit-finished-date" class="field-label">Finished</label>
+                        <input type="date" id="edit-finished-date">
+                    </div>
+                    <div class="field-group">
+                        <label for="edit-reread-count" class="field-label">Re-reads</label>
+                        <input type="number" id="edit-reread-count" min="0" max="99" step="1" placeholder="0">
+                    </div>
+                </div>
+
                 <div class="field-group">
                     <label for="edit-shop-url" class="field-label">Reading / info link</label>
                     <input type="url" id="edit-shop-url" placeholder="https://..." maxlength="500">
@@ -611,14 +651,232 @@
                     </div>
                 </div>
 
+                <div class="field-group">
+                    <div class="field-label-row">
+                        <span class="field-label">Tropes &amp; moods</span>
+                        <span class="field-sub" id="edit-trope-count">Optional · up to 6</span>
+                    </div>
+                    <div id="edit-trope-selector" class="edit-genre-selector edit-trope-selector" role="group" aria-label="Edit tropes">
+                        <div id="edit-trope-list" class="genre-grid"></div>
+                    </div>
+                </div>
+
                 <div class="modal-actions modal-actions-split">
-                    <button type="button" class="btn-secondary btn-compact" onclick="openCoverPickerFromEdit()">Change Cover</button>
+                    <div class="modal-actions-left">
+                        <button type="button" class="btn-secondary btn-compact" onclick="openJournalFromEdit()">Journal</button>
+                        <button type="button" class="btn-secondary btn-compact" onclick="openLoreFromEdit()">Cast &amp; Lore</button>
+                        <button type="button" class="btn-secondary btn-compact" onclick="openCoverPickerFromEdit()">Cover</button>
+                    </div>
                     <div class="modal-actions-right">
                         <button type="button" class="btn-subtle" onclick="closeEditModal()">Cancel</button>
                         <button type="submit" id="edit-save-btn" class="btn-primary">Save Changes</button>
                     </div>
                 </div>
             </form>
+
+            <!-- Reading Milestones Section -->
+            <section class="edit-milestones-section" aria-labelledby="edit-milestones-heading">
+                <div class="milestones-header">
+                    <div>
+                        <h4 id="edit-milestones-heading" class="milestones-heading">Milestones</h4>
+                        <p class="milestones-subcopy">Record and celebrate moments along this read.</p>
+                    </div>
+                    <span id="milestones-count-label" class="field-sub mono-num">None yet</span>
+                </div>
+
+                <div class="milestone-presets" role="group" aria-label="Quick milestone suggestions">
+                    <button type="button" class="milestone-preset-btn" onclick="applyMilestonePreset('Hit 50% progress')">Hit 50% progress</button>
+                    <button type="button" class="milestone-preset-btn" onclick="applyMilestonePreset('Finished Volume 1')">Finished Volume 1</button>
+                    <button type="button" class="milestone-preset-btn" onclick="applyMilestonePreset('Started the final arc')">Started the final arc</button>
+                    <button type="button" class="milestone-preset-btn" onclick="applyMilestonePreset('Major plot twist')">Major plot twist</button>
+                </div>
+
+                <form id="milestone-form" class="milestone-composer" onsubmit="handleMilestoneSubmit(event)">
+                    <div class="milestone-input-row">
+                        <input type="text" id="milestone-title-input" placeholder="e.g. Hit 50% progress, Finished Volume 1..." maxlength="120" required autocomplete="off">
+                        <input type="date" id="milestone-date-input" aria-label="Milestone date">
+                    </div>
+                    <div class="milestone-note-row">
+                        <input type="text" id="milestone-note-input" placeholder="Optional note (chapter, quote, or feeling)..." maxlength="240" autocomplete="off">
+                        <button type="submit" id="milestone-save-btn" class="btn-secondary btn-compact">Celebrate</button>
+                    </div>
+                </form>
+
+                <div id="milestones-list" class="milestones-list" aria-live="polite"></div>
+            </section>
+        </div>
+    </div>
+
+    <!-- Book Notebook Modal (Reading Journal + Character & Lore Cheatsheet) -->
+    <div id="journal-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="journal-modal-title" onclick="handleOverlayClick(event, 'journal')">
+        <div class="modal-card modal-journal">
+            <div class="modal-header">
+                <h3 id="journal-modal-title" class="modal-title">Book notebook</h3>
+                <button type="button" class="modal-close" onclick="closeJournalModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="journal-book-subtitle" class="modal-subtitle journal-book-subtitle"></p>
+            <p id="journal-sync-meta" class="journal-sync-meta"></p>
+
+            <div class="segmented-tabs notebook-tabs" role="tablist" aria-label="Book notebook sections">
+                <button type="button" role="tab" class="tab-btn active" data-notebook-tab="journal" aria-selected="true" onclick="switchNotebookTab('journal')">Reading Journal</button>
+                <button type="button" role="tab" class="tab-btn" data-notebook-tab="lore" aria-selected="false" onclick="switchNotebookTab('lore')">Cast &amp; Lore Cheatsheet</button>
+            </div>
+
+            <!-- Tab 1: Reading Journal -->
+            <div id="notebook-panel-journal" class="notebook-panel">
+                <form id="journal-form" class="journal-composer" onsubmit="handleJournalSubmit(event)">
+                    <div class="journal-composer-head">
+                        <span id="journal-composer-heading" class="journal-composer-title">New reflection</span>
+                        <button type="button" id="journal-cancel-edit-btn" class="journal-text-action hidden" onclick="cancelEditJournalEntry()">Cancel edit</button>
+                    </div>
+
+                    <div class="field-row-2 journal-meta-row">
+                        <div class="field-group">
+                            <label for="journal-heading" class="field-label">Title <span class="field-opt">(optional)</span></label>
+                            <input type="text" id="journal-heading" placeholder="A scene, theme, or passing thought..." maxlength="120" autocomplete="off">
+                        </div>
+                        <div class="field-group">
+                            <label for="journal-marker" class="field-label">Reading spot <span class="field-opt">(optional)</span></label>
+                            <input type="text" id="journal-marker" placeholder="e.g. Ch. 42, Part 2, Finished" maxlength="48" autocomplete="off">
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="journal-body" class="field-label">Notes &amp; reflections</label>
+                        <textarea id="journal-body" class="journal-textarea" rows="5" maxlength="5000" required placeholder="Write freely — favorite passages, character thoughts, theories, or how this part made you feel..." oninput="updateJournalCharCount()"></textarea>
+                    </div>
+
+                    <div class="journal-composer-footer">
+                        <span id="journal-char-count" class="journal-char-count">0 / 5,000</span>
+                        <button type="submit" id="journal-save-btn" class="btn-primary btn-compact">Save Entry</button>
+                    </div>
+                </form>
+
+                <section class="journal-archive" aria-label="Saved journal entries">
+                    <div class="journal-archive-head">
+                        <h4 class="journal-archive-title">Saved reflections</h4>
+                        <span id="journal-list-count" class="journal-archive-count"></span>
+                    </div>
+                    <div id="journal-entries-list" class="journal-entries-list"></div>
+                </section>
+            </div>
+
+            <!-- Tab 2: Character & Lore Cheatsheet -->
+            <div id="notebook-panel-lore" class="notebook-panel hidden">
+                <form id="lore-form" class="journal-composer" onsubmit="handleLoreSubmit(event)">
+                    <div class="journal-composer-head">
+                        <span id="lore-composer-heading" class="journal-composer-title">Add character or lore note</span>
+                        <button type="button" id="lore-cancel-edit-btn" class="journal-text-action hidden" onclick="cancelEditLoreEntry()">Cancel edit</button>
+                    </div>
+
+                    <div class="field-row-3 lore-meta-row">
+                        <div class="field-group">
+                            <label for="lore-name" class="field-label">Name</label>
+                            <input type="text" id="lore-name" placeholder="Kim Dokja, House Atreides..." maxlength="100" required autocomplete="off">
+                        </div>
+                        <div class="field-group">
+                            <label for="lore-category" class="field-label">Category</label>
+                            <select id="lore-category">
+                                <option value="character">Character</option>
+                                <option value="faction">Faction / Guild</option>
+                                <option value="place">Place / Realm</option>
+                                <option value="term">Term / Magic</option>
+                            </select>
+                        </div>
+                        <div class="field-group">
+                            <label for="lore-role" class="field-label">Role <span class="field-opt">(opt.)</span></label>
+                            <input type="text" id="lore-role" placeholder="Protagonist, Rival, Sect..." maxlength="80" autocomplete="off">
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="lore-notes" class="field-label">Quick reminders &amp; relationships</label>
+                        <textarea id="lore-notes" class="journal-textarea lore-textarea" rows="3" maxlength="1500" placeholder="Who they are, allegiances, abilities, or what happened before the hiatus..."></textarea>
+                    </div>
+
+                    <div class="journal-composer-footer">
+                        <span class="journal-char-count">Great for long series &amp; hiatus returns</span>
+                        <button type="submit" id="lore-save-btn" class="btn-primary btn-compact">Save to Cheatsheet</button>
+                    </div>
+                </form>
+
+                <section class="journal-archive" aria-label="Character and lore cheatsheet">
+                    <div class="lore-filter-toolbar">
+                        <div class="segmented-tabs lore-cat-tabs" role="tablist" aria-label="Filter cheatsheet by category">
+                            <button type="button" role="tab" class="tab-btn active" data-lore-cat="all" aria-selected="true" onclick="setLoreCategoryFilter('all')">All</button>
+                            <button type="button" role="tab" class="tab-btn" data-lore-cat="character" aria-selected="false" onclick="setLoreCategoryFilter('character')">Characters</button>
+                            <button type="button" role="tab" class="tab-btn" data-lore-cat="faction" aria-selected="false" onclick="setLoreCategoryFilter('faction')">Factions</button>
+                            <button type="button" role="tab" class="tab-btn" data-lore-cat="place" aria-selected="false" onclick="setLoreCategoryFilter('place')">Places</button>
+                            <button type="button" role="tab" class="tab-btn" data-lore-cat="term" aria-selected="false" onclick="setLoreCategoryFilter('term')">Terms</button>
+                        </div>
+                        <input type="text" id="lore-search-input" class="lore-search-input" placeholder="Find name or note..." oninput="renderLoreEntries()" autocomplete="off">
+                    </div>
+                    <div class="journal-archive-head">
+                        <h4 class="journal-archive-title">Saved cast &amp; lore</h4>
+                        <span id="lore-list-count" class="journal-archive-count"></span>
+                    </div>
+                    <div id="lore-entries-list" class="journal-entries-list"></div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- TBR Jar Modal (Pick My Next Read) -->
+    <div id="tbr-jar-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="tbr-jar-title" onclick="handleOverlayClick(event, 'tbr-jar')">
+        <div class="modal-card modal-tbr-jar">
+            <div class="modal-header">
+                <h3 id="tbr-jar-title" class="modal-title">The TBR jar</h3>
+                <button type="button" class="modal-close" onclick="closeTbrJarModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="modal-subtitle">Narrow by mood or format, then draw a surprise next read from your TBR shelf.</p>
+
+            <div class="field-row-3 tbr-jar-filters">
+                <div class="field-group">
+                    <label for="jar-format-filter" class="field-label">Format</label>
+                    <select id="jar-format-filter" onchange="updateTbrJarPool()">
+                        <option value="all">Any format</option>
+                        <option value="novel">Novel</option>
+                        <option value="manhwa">Manhwa</option>
+                        <option value="manhua">Manhua</option>
+                        <option value="manga">Manga</option>
+                        <option value="webnovel">Webnovel</option>
+                        <option value="light-novel">Light Novel</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="jar-genre-filter" class="field-label">Genre</label>
+                    <select id="jar-genre-filter" onchange="updateTbrJarPool()">
+                        <option value="all">Any genre</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="jar-trope-filter" class="field-label">Trope</label>
+                    <select id="jar-trope-filter" onchange="updateTbrJarPool()">
+                        <option value="all">Any trope</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="tbr-jar-stage" class="tbr-jar-stage">
+                <p id="tbr-jar-count" class="tbr-jar-count"></p>
+                <div id="tbr-jar-result" class="tbr-jar-result"></div>
+            </div>
+
+            <div class="modal-actions modal-actions-split">
+                <button type="button" class="btn-subtle" onclick="closeTbrJarModal()">Close</button>
+                <div class="modal-actions-right">
+                    <button type="button" id="tbr-jar-start-btn" class="btn-secondary hidden" onclick="startTbrJarPick()">Start Reading</button>
+                    <button type="button" id="tbr-jar-draw-btn" class="btn-primary" onclick="drawFromTbrJar()">Draw a Book</button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -1006,8 +1264,8 @@
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="public/firebase-client.js"></script>
-    <script src="public/format-chart.js"></script>
-    <script src="app.js"></script>
+    <script src="/public/firebase-client.js"></script>
+    <script src="/public/format-chart.js"></script>
+    <script src="/app.js"></script>
 </body>
 </html>
