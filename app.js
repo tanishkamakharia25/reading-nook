@@ -3,12 +3,12 @@ const THEME_KEY = 'theme';
 const GUEST_PROFILE_KEY = 'nookGuestProfile';
 
 const CUTE_AVATARS = [
-    { id: 'sleepy-cat', label: 'Sleepy Cat', src: '/src/assets/images/avatar_sleepy_cat_1795815007732.jpg' },
-    { id: 'tea-bunny', label: 'Tea Bunny', src: '/src/assets/images/avatar_tea_bunny_1795815009126.jpg' },
-    { id: 'bookish-fox', label: 'Bookish Fox', src: '/src/assets/images/avatar_bookish_fox_1795815007842.jpg' },
-    { id: 'froggy-reader', label: 'Froggy', src: '/src/assets/images/avatar_froggy_reader_1795815008393.jpg' },
-    { id: 'cloud-bear', label: 'Cloud Bear', src: '/src/assets/images/avatar_cloud_bear_1795815011327.jpg' },
-    { id: 'moon-owl', label: 'Moon Owl', src: '/src/assets/images/avatar_moon_owl_1795815009934.jpg' }
+    { id: 'sleepy-cat', label: 'Sleepy Cat', src: './src/assets/images/avatar_sleepy_cat_1795815007732.jpg' },
+    { id: 'tea-bunny', label: 'Tea Bunny', src: './src/assets/images/avatar_tea_bunny_1795815009126.jpg' },
+    { id: 'bookish-fox', label: 'Bookish Fox', src: './src/assets/images/avatar_bookish_fox_1795815007842.jpg' },
+    { id: 'froggy-reader', label: 'Froggy', src: './src/assets/images/avatar_froggy_reader_1795815008393.jpg' },
+    { id: 'cloud-bear', label: 'Cloud Bear', src: './src/assets/images/avatar_cloud_bear_1795815011327.jpg' },
+    { id: 'moon-owl', label: 'Moon Owl', src: './src/assets/images/avatar_moon_owl_1795815009934.jpg' }
 ];
 
 const FORMAT_META = {
@@ -2997,7 +2997,7 @@ function ensureFirebaseClientLoaded() {
 
     firebaseLoadPromise = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = `/public/firebase-client.js?v=${Date.now()}`;
+        script.src = `./public/firebase-client.js?v=${Date.now()}`;
         script.async = true;
         script.onload = () => {
             firebaseLoadPromise = null;
