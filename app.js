@@ -489,6 +489,18 @@ function applyTheme(theme) {
         btn.setAttribute('aria-checked', String(active));
     });
 
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+        const themeColors = {
+            light: '#FAF7F5',
+            parchment: '#F6EFE2',
+            sage: '#F2F5F1',
+            candlelight: '#1C1612',
+            dark: '#16131C',
+        };
+        themeColorMeta.setAttribute('content', themeColors[normalized] || '#FAF7F5');
+    }
+
     renderFormatDistributionChart();
 }
 
@@ -506,6 +518,12 @@ function toggleThemeMenu(event) {
     if (!popover) return;
     const isHidden = popover.classList.toggle('hidden');
     if (btn) btn.setAttribute('aria-expanded', String(!isHidden));
+    if (!isHidden && btn) {
+        const rect = btn.getBoundingClientRect();
+        const popoverWidth = 244;
+        const wouldClipLeft = rect.right - popoverWidth < 12;
+        popover.classList.toggle('align-left', wouldClipLeft);
+    }
 }
 
 function closeThemeMenu() {
@@ -3758,13 +3776,118 @@ function toggleFormatFilterFromChart(formatKey) {
 
 function renderFormatDistributionChart() {
     const container = document.getElementById('format-distribution-root');
-    if (!container || !window.ReadingNookFormatChart?.render) return;
-    window.ReadingNookFormatChart.render(container, {
-        books: library,
-        activeFormat: activeFormatFilter,
-        isDark: isDarkThemeActive(),
-        onSelectFormat: toggleFormatFilterFromChart,
+    if (!container) return;
+    if (window.ReadingNookFormatChart?.render) {
+        window.ReadingNookFormatChart.render(container, {
+            books: library,
+            activeFormat: activeFormatFilter,
+            isDark: isDarkThemeActive(),
+            onSelectFormat: toggleFormatFilterFromChart,
+        });
+        return;
+    }
+
+    // Zero-build SVG fallback (for static GitHub Pages when public/format-chart.js isn't bundled)
+    const year = new Date().getFullYear();
+    const formatPalette = {
+        novel: '#B86B82',
+        manhwa: '#5A9AA8',
+        manga: '#7A86B6',
+        manhua: '#967BB6',
+        webnovel: '#C28B60',
+        'light-novel': '#6B9C7C',
+    };
+    const counts = {};
+    const readThisYear = library.filter(b => {
+        if (b.status !== 'read') return false;
+        const d = normalizeIsoDateInput(b.finishedDate);
+        if (d) return Number(d.slice(0, 4)) === year;
+        const ts = b.updatedAt || b.createdAt || b.id;
+        return new Date(ts).getFullYear() === year;
     });
+    const sourceBooks = readThisYear.length ? readThisYear : library.filter(b => b.status === 'read');
+    const total = sourceBooks.length;
+    sourceBooks.forEach(b => {
+        const fmt = getBookFormat(b);
+        counts[fmt] = (counts[fmt] || 0) + 1;
+    });
+    const rows = Object.entries(counts)
+        .map(([key, count]) => ({
+            key,
+            label: getFormatMeta(key).plural,
+            count,
+            pct: total ? Math.round((count / total) * 100) : 0,
+            color: formatPalette[key] || '#B86B82',
+        }))
+        .sort((a, b) => b.count - a.count);
+
+    const subtitle = total
+        ? `${total} finished ${total === 1 ? 'title' : 'titles'} across ${rows.length} ${rows.length === 1 ? 'format' : 'formats'}`
+        : `Finish a book to see your ${year} format breakdown.`;
+
+    if (!total) {
+        container.innerHTML = `<div class="panel format-chart-panel">
+            <div class="fc-header">
+                <div class="fc-heading-group">
+                    <h2 class="fc-title">Formats read in ${year}</h2>
+                    <p class="fc-subtitle">${escapeHtml(subtitle)}</p>
+                </div>
+            </div>
+        </div>`;
+        return;
+    }
+
+    const r = 64;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    const segments = rows.map(row => {
+        const len = (row.count / total) * circ;
+        const dash = `${len} ${Math.max(0, circ - len)}`;
+        const seg = `<circle cx="90" cy="90" r="${r}" fill="none" stroke="${row.color}" stroke-width="20" stroke-dasharray="${dash}" stroke-dashoffset="${-offset}" transform="rotate(-90 90 90)"/>`;
+        offset += len;
+        return seg;
+    }).join('');
+
+    const listHtml = rows.map(row => {
+        const selected = activeFormatFilter === row.key;
+        return `<button type="button" class="fc-breakdown-row${selected ? ' is-selected' : ''}" onclick="toggleFormatFilterFromChart('${escapeHtml(row.key)}')">
+            <span class="fc-row-left">
+                <span class="fc-row-swatch" style="background:${row.color}"></span>
+                <span class="fc-row-name">${escapeHtml(row.label)}</span>
+            </span>
+            <span class="fc-row-right mono-num">
+                <span class="fc-row-count">${row.count}</span>
+                <span class="fc-row-sep">·</span>
+                <span>${row.pct}%</span>
+            </span>
+        </button>`;
+    }).join('');
+
+    container.innerHTML = `<div class="panel format-chart-panel">
+        <div class="fc-header">
+            <div class="fc-heading-group">
+                <h2 class="fc-title">Formats read in ${year}</h2>
+                <p class="fc-subtitle">${escapeHtml(subtitle)}</p>
+            </div>
+        </div>
+        <div class="fc-body">
+            <div class="fc-chart-stage">
+                <div class="fc-donut-wrap">
+                    <svg viewBox="0 0 180 180" width="180" height="180" style="display:block;margin:0 auto;max-width:100%;height:100%" aria-hidden="true">
+                        ${segments}
+                    </svg>
+                    <div class="fc-donut-center">
+                        <span class="fc-donut-total mono-num">${total}</span>
+                        <span class="fc-donut-caption">${total === 1 ? 'title' : 'titles'}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="fc-breakdown-list">
+                ${listHtml}
+                ${activeFormatFilter !== 'all' ? `<button type="button" class="fc-clear-filter-btn" onclick="toggleFormatFilterFromChart('all')">Show all formats</button>` : ''}
+            </div>
+        </div>
+    </div>`;
 }
 
 /* ==========================================================================
