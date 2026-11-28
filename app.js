@@ -2989,6 +2989,19 @@ function stopFirestoreSync() {
 let firebaseAuthSubscribed = false;
 let firebaseLoadPromise = null;
 
+function loadFirebaseViaBrowserModule() {
+    return import('./firebase-browser.js')
+        .then(mod => mod.ready)
+        .then(api => {
+            if (api && typeof api.signInWithGoogle === 'function') {
+                window.ReadingNookFirebase = api;
+                initFirebaseAuthListener();
+                return api;
+            }
+            throw new Error('Firebase client loaded without initializing.');
+        });
+}
+
 function ensureFirebaseClientLoaded() {
     if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
         return Promise.resolve(window.ReadingNookFirebase);
@@ -3000,17 +3013,32 @@ function ensureFirebaseClientLoaded() {
         script.src = `./public/firebase-client.js?v=${Date.now()}`;
         script.async = true;
         script.onload = () => {
-            firebaseLoadPromise = null;
             if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
+                firebaseLoadPromise = null;
                 initFirebaseAuthListener();
                 resolve(window.ReadingNookFirebase);
-            } else {
-                reject(new Error('Firebase bundle loaded without initializing.'));
+                return;
             }
+            loadFirebaseViaBrowserModule()
+                .then(api => {
+                    firebaseLoadPromise = null;
+                    resolve(api);
+                })
+                .catch(err => {
+                    firebaseLoadPromise = null;
+                    reject(err instanceof Error ? err : new Error('Could not reach the Firebase sign-in script.'));
+                });
         };
         script.onerror = () => {
-            firebaseLoadPromise = null;
-            reject(new Error('Could not reach the Firebase sign-in script.'));
+            loadFirebaseViaBrowserModule()
+                .then(api => {
+                    firebaseLoadPromise = null;
+                    resolve(api);
+                })
+                .catch(err => {
+                    firebaseLoadPromise = null;
+                    reject(err instanceof Error ? err : new Error('Could not reach the Firebase sign-in script.'));
+                });
         };
         document.head.appendChild(script);
     });

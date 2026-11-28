@@ -1,0 +1,975 @@
+const ALLOWED_GENRES = new Set([
+  'Literary Fiction', 'Contemporary', 'Historical', 'Mystery',
+  'Thriller', 'Horror', 'Psychological', 'Non-Fiction',
+  'Fantasy', 'Sci-Fi', 'Action', 'Supernatural', 'Dark Fantasy',
+  'Isekai / Regression', 'Murim / Martial Arts',
+  'Xianxia / Cultivation', 'System / LitRPG',
+  'Romance', 'Romantasy', 'Historical Romance',
+  'Slice of Life', 'Comedy', 'Drama', 'BL / GL',
+  // Legacy labels preserved for older saved books
+  'Fiction', 'Academic', 'Dark', 'Manhwa', 'Manhua',
+]);
+
+const ALLOWED_TROPES = new Set([
+  'Found Family', 'Slow Burn', 'Enemies to Lovers', 'Friends to Lovers',
+  'Grumpy x Sunshine', 'Forced Proximity', 'Second Chance', 'Morally Grey',
+  'Unreliable Narrator', 'Chosen One', 'Political Intrigue', 'Time Loop',
+  'Academic Rivals', 'Overpowered MC', 'Revenge Arc', 'Cozy & Low-Stakes',
+]);
+
+const ALLOWED_FORMATS = new Set(['novel', 'webnovel', 'light-novel', 'manhwa', 'manhua', 'manga']);
+const ALLOWED_RELEASE_STATUSES = new Set(['completed', 'ongoing', 'hiatus']);
+const ALLOWED_STATUSES = new Set(['tbr', 'reading', 'read', 'dnf']);
+const ALLOWED_LORE_CATEGORIES = new Set(['character', 'faction', 'place', 'term']);
+const ALLOWED_AVATARS = new Set([
+  'default', 'sleepy-cat', 'tea-bunny', 'bookish-fox',
+  'froggy-reader', 'cloud-bear', 'moon-owl',
+]);
+
+const OperationType = Object.freeze({
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+});
+
+export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirestore, firebaseConfig }) {
+  const { initializeApp, getApps, getApp } = firebaseApp;
+  const {
+    getAuth,
+    initializeAuth,
+    indexedDBLocalPersistence,
+    browserLocalPersistence,
+    browserSessionPersistence,
+    inMemoryPersistence,
+    browserPopupRedirectResolver,
+    GoogleAuthProvider,
+    signInWithPopup,
+    signOut,
+    onAuthStateChanged,
+  } = firebaseAuth;
+  const {
+    getFirestore,
+    doc,
+    getDoc,
+    getDocFromServer,
+    setDoc,
+    updateDoc,
+    deleteDoc,
+    collection,
+    query,
+    where,
+    onSnapshot,
+    serverTimestamp,
+    writeBatch,
+  } = firebaseFirestore;
+
+  let initError = null;
+  let app = null;
+  let db = null;
+  let auth = null;
+  const googleProvider = new GoogleAuthProvider();
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+  try {
+    app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+    db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    try {
+      auth = initializeAuth(app, {
+        popupRedirectResolver: browserPopupRedirectResolver,
+        persistence: [
+          indexedDBLocalPersistence,
+          browserLocalPersistence,
+          browserSessionPersistence,
+          inMemoryPersistence,
+        ],
+      });
+    } catch {
+      auth = getAuth(app);
+    }
+  } catch (err) {
+    initError = err instanceof Error ? err.message : String(err);
+    console.error('Firebase initialization failed:', err);
+  }
+
+  function handleFirestoreError(error, operationType, path) {
+    const errInfo = {
+      error: error instanceof Error ? error.message : String(error),
+      authInfo: {
+        userId: auth?.currentUser?.uid ?? null,
+        email: auth?.currentUser?.email ?? null,
+        emailVerified: auth?.currentUser?.emailVerified ?? null,
+        isAnonymous: auth?.currentUser?.isAnonymous ?? null,
+        tenantId: auth?.currentUser?.tenantId ?? null,
+        providerInfo: auth?.currentUser?.providerData?.map(provider => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+      },
+      operationType,
+      path,
+    };
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+    throw new Error(JSON.stringify(errInfo));
+  }
+
+  async function testConnection() {
+    if (!db) return;
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.error('Please check your Firebase configuration.');
+      }
+    }
+  }
+  testConnection();
+
+  function sanitizeHttpsOrEmpty(raw, maxLen = 500) {
+    if (typeof raw !== 'string' || !raw.trim()) return '';
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+      parsed.protocol = 'https:';
+      const str = parsed.toString();
+      return str.length <= maxLen ? str : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function normalizeProgressInt(val) {
+    const num = Math.floor(Number(val));
+    if (Number.isInteger(num) && num >= 0 && num <= 99999) return num;
+    return 0;
+  }
+
+  function normalizeRereadCount(val) {
+    const num = Math.floor(Number(val));
+    if (Number.isInteger(num) && num >= 0 && num <= 99) return num;
+    return 0;
+  }
+
+  function normalizeHalfStarRating(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.min(5, Math.max(0, Math.round(num * 2) / 2));
+  }
+
+  function normalizeDateString(val) {
+    if (typeof val !== 'string') return '';
+    const trimmed = val.trim();
+    return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(trimmed) ? trimmed : '';
+  }
+
+  function normalizeTropes(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (typeof item === 'string' && ALLOWED_TROPES.has(item) && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+        if (out.length >= 6) break;
+      }
+    }
+    return out;
+  }
+
+  function normalizeBookForFirestore(book, uid) {
+    const title = String(book.title || '').trim().slice(0, 180) || 'Untitled';
+    const author = String(book.author || '').trim().slice(0, 120) || 'Unknown Author';
+    const idNum = Number(book.id);
+    const id = Number.isInteger(idNum) && idNum >= 1 ? idNum : Date.now();
+    const format = ALLOWED_FORMATS.has(book.format) ? book.format : 'novel';
+    const isSeries = Boolean(book.isSeries);
+    const releaseStatus = ALLOWED_RELEASE_STATUSES.has(book.releaseStatus)
+      ? book.releaseStatus
+      : (format === 'novel' ? 'completed' : 'ongoing');
+    const progressCurrent = normalizeProgressInt(book.progressCurrent);
+    const progressTotal = normalizeProgressInt(book.progressTotal);
+    const cover = sanitizeHttpsOrEmpty(book.cover, 1000);
+    const defaultLink = (format === 'manhwa' || format === 'manhua' || format === 'manga')
+      ? `https://anilist.co/search/manga?search=${encodeURIComponent(title)}`
+      : `https://www.amazon.in/s?k=${encodeURIComponent(`${title} ${author}`)}`;
+    const shopUrl = sanitizeHttpsOrEmpty(book.shopUrl, 500) || defaultLink.slice(0, 500);
+
+    const rawGenres = Array.isArray(book.genres) ? book.genres : [];
+    const genres = rawGenres.filter(g => typeof g === 'string' && ALLOWED_GENRES.has(g)).slice(0, 6);
+    const tropes = normalizeTropes(book.tropes);
+    const status = ALLOWED_STATUSES.has(book.status) ? book.status : 'tbr';
+    const rating = normalizeHalfStarRating(book.rating);
+    const note = String(book.note || '').trim().slice(0, 140);
+    const startedDate = normalizeDateString(book.startedDate);
+    const finishedDate = normalizeDateString(book.finishedDate);
+    const rereadCount = normalizeRereadCount(book.rereadCount);
+    const isPublic = Boolean(book.isPublic);
+
+    return {
+      id,
+      ownerId: uid,
+      title,
+      author,
+      format,
+      isSeries,
+      releaseStatus,
+      progressCurrent,
+      progressTotal,
+      cover,
+      shopUrl,
+      genres: genres.length ? genres : ['Fantasy'],
+      tropes,
+      status,
+      rating,
+      note,
+      startedDate,
+      finishedDate,
+      rereadCount,
+      isPublic,
+    };
+  }
+
+  function normalizeYearlyGoal(val) {
+    const num = Math.floor(Number(val));
+    if (Number.isInteger(num) && num >= 1 && num <= 365) return num;
+    return 12;
+  }
+
+  function getBookDocId(bookId) {
+    const safeNum = Math.max(1, Math.floor(Number(bookId) || Date.now()));
+    return `book_${safeNum}`;
+  }
+
+  const profileEnsureInFlight = new Map();
+
+  async function ensureUserProfile(user) {
+    if (!user?.uid) return null;
+    if (profileEnsureInFlight.has(user.uid)) {
+      return profileEnsureInFlight.get(user.uid);
+    }
+
+    const task = (async () => {
+      const userPath = `users/${user.uid}`;
+      const ref = doc(db, 'users', user.uid);
+      const defaultName = (user.displayName || user.email?.split('@')[0] || 'Reader').trim().slice(0, 80) || 'Reader';
+      const defaultPhoto = sanitizeHttpsOrEmpty(user.photoURL || '', 500);
+
+      let existingSnap = null;
+      try {
+        existingSnap = await getDocFromServer(ref);
+      } catch (serverErr) {
+        if (serverErr instanceof Error && serverErr.message.includes('the client is offline')) {
+          try {
+            existingSnap = await getDoc(ref);
+          } catch (error) {
+            handleFirestoreError(error, OperationType.GET, userPath);
+          }
+        } else {
+          handleFirestoreError(serverErr, OperationType.GET, userPath);
+        }
+      }
+
+      if (!existingSnap.exists()) {
+        const profile = {
+          uid: user.uid,
+          displayName: defaultName,
+          photoURL: defaultPhoto,
+          avatarId: 'default',
+          yearlyGoal: 12,
+        };
+        try {
+          await setDoc(ref, {
+            ...profile,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, userPath);
+        }
+        return profile;
+      }
+
+      const data = existingSnap.data() || {};
+      const savedName = typeof data.displayName === 'string' && data.displayName.trim()
+        ? data.displayName.trim().slice(0, 80)
+        : defaultName;
+      const savedPhoto = typeof data.photoURL === 'string'
+        ? sanitizeHttpsOrEmpty(data.photoURL, 500)
+        : defaultPhoto;
+      const savedAvatar = ALLOWED_AVATARS.has(data.avatarId) ? data.avatarId : 'default';
+      const hasValidGoal = Number.isInteger(data.yearlyGoal) && data.yearlyGoal >= 1 && data.yearlyGoal <= 365;
+      const savedGoal = hasValidGoal ? data.yearlyGoal : 12;
+
+      const backfill = {};
+      if (!ALLOWED_AVATARS.has(data.avatarId)) backfill.avatarId = savedAvatar;
+      if (!hasValidGoal) backfill.yearlyGoal = savedGoal;
+      if (Object.keys(backfill).length > 0) {
+        try {
+          await updateDoc(ref, {
+            ...backfill,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, userPath);
+        }
+      }
+
+      return {
+        uid: user.uid,
+        displayName: savedName,
+        photoURL: savedPhoto,
+        avatarId: savedAvatar,
+        yearlyGoal: savedGoal,
+      };
+    })();
+
+    profileEnsureInFlight.set(user.uid, task);
+    try {
+      return await task;
+    } finally {
+      profileEnsureInFlight.delete(user.uid);
+    }
+  }
+
+  async function updateUserProfile(uid, displayName, avatarId) {
+    const userPath = `users/${uid}`;
+    const cleanName = String(displayName || '').trim().slice(0, 80) || 'Reader';
+    const cleanAvatar = ALLOWED_AVATARS.has(avatarId) ? avatarId : 'default';
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        displayName: cleanName,
+        avatarId: cleanAvatar,
+        updatedAt: serverTimestamp(),
+      });
+      return { displayName: cleanName, avatarId: cleanAvatar };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  async function updateYearlyGoal(uid, yearlyGoal) {
+    const userPath = `users/${uid}`;
+    const cleanGoal = normalizeYearlyGoal(yearlyGoal);
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        yearlyGoal: cleanGoal,
+        updatedAt: serverTimestamp(),
+      });
+      return cleanGoal;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  async function signInWithGoogle() {
+    if (!auth) {
+      throw new Error(initError || 'Firebase Auth is not initialized.');
+    }
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  }
+
+  async function signOutGoogle() {
+    if (!auth) return;
+    await signOut(auth);
+  }
+
+  function subscribeAuth(callback) {
+    if (!auth) return () => {};
+    return onAuthStateChanged(auth, callback);
+  }
+
+  function subscribeUserBooks(uid, onBooks, onError) {
+    const colPath = `users/${uid}/books`;
+    const q = query(collection(db, 'users', uid, 'books'), where('ownerId', '==', uid));
+    return onSnapshot(
+      q,
+      snapshot => {
+        const books = snapshot.docs.map(d => {
+          const data = d.data();
+          const inferredFormat = ALLOWED_FORMATS.has(data.format)
+            ? data.format
+            : (Array.isArray(data.genres) && data.genres.includes('Manhwa')
+              ? 'manhwa'
+              : Array.isArray(data.genres) && data.genres.includes('Manhua')
+                ? 'manhua'
+                : 'novel');
+          return {
+            id: data.id,
+            title: data.title,
+            author: data.author,
+            format: inferredFormat,
+            isSeries: Boolean(data.isSeries),
+            releaseStatus: ALLOWED_RELEASE_STATUSES.has(data.releaseStatus) ? data.releaseStatus : 'completed',
+            progressCurrent: normalizeProgressInt(data.progressCurrent),
+            progressTotal: normalizeProgressInt(data.progressTotal),
+            cover: data.cover || null,
+            shopUrl: data.shopUrl,
+            genres: Array.isArray(data.genres) ? data.genres : ['Literary Fiction'],
+            tropes: normalizeTropes(data.tropes),
+            status: data.status,
+            rating: normalizeHalfStarRating(data.rating),
+            note: data.note || '',
+            startedDate: normalizeDateString(data.startedDate),
+            finishedDate: normalizeDateString(data.finishedDate),
+            rereadCount: normalizeRereadCount(data.rereadCount),
+            isPublic: Boolean(data.isPublic),
+            createdAt: typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : null,
+            updatedAt: typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : null,
+          };
+        });
+        onBooks(books);
+      },
+      error => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, colPath);
+        } catch (wrapped) {
+          if (typeof onError === 'function') onError(wrapped);
+        }
+      }
+    );
+  }
+
+  async function createBook(uid, book) {
+    const normalized = normalizeBookForFirestore(book, uid);
+    const docId = getBookDocId(normalized.id);
+    const bookPath = `users/${uid}/books/${docId}`;
+    try {
+      await setDoc(doc(db, 'users', uid, 'books', docId), {
+        ...normalized,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, bookPath);
+    }
+  }
+
+  async function createBooksBatch(uid, books) {
+    if (!Array.isArray(books) || !books.length) return;
+    const colPath = `users/${uid}/books`;
+    try {
+      const batch = writeBatch(db);
+      books.slice(0, 200).forEach(book => {
+        const normalized = normalizeBookForFirestore(book, uid);
+        const docId = getBookDocId(normalized.id);
+        batch.set(doc(db, 'users', uid, 'books', docId), {
+          ...normalized,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, colPath);
+    }
+  }
+
+  async function updateBookStatus(uid, bookId, newStatus, extra = {}) {
+    const status = ALLOWED_STATUSES.has(newStatus) ? newStatus : 'tbr';
+    const docId = getBookDocId(bookId);
+    const bookPath = `users/${uid}/books/${docId}`;
+    const payload = {
+      status,
+      updatedAt: serverTimestamp(),
+    };
+    if (extra.startedDate !== undefined) payload.startedDate = normalizeDateString(extra.startedDate);
+    if (extra.finishedDate !== undefined) payload.finishedDate = normalizeDateString(extra.finishedDate);
+    if (extra.rereadCount !== undefined) payload.rereadCount = normalizeRereadCount(extra.rereadCount);
+    if (extra.isPublic !== undefined) payload.isPublic = Boolean(extra.isPublic);
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, bookPath);
+    }
+  }
+
+  async function updateBookRating(uid, bookId, rating, note, extra = {}) {
+    const ratingVal = normalizeHalfStarRating(rating) || 5;
+    const cleanNote = String(note || '').trim().slice(0, 140);
+    const docId = getBookDocId(bookId);
+    const bookPath = `users/${uid}/books/${docId}`;
+    const payload = {
+      status: 'read',
+      rating: ratingVal,
+      note: cleanNote,
+      updatedAt: serverTimestamp(),
+    };
+    if (extra.finishedDate !== undefined) payload.finishedDate = normalizeDateString(extra.finishedDate);
+    if (extra.rereadCount !== undefined) payload.rereadCount = normalizeRereadCount(extra.rereadCount);
+    if (extra.isPublic !== undefined) payload.isPublic = Boolean(extra.isPublic);
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, bookPath);
+    }
+  }
+
+  async function updateBookCover(uid, bookId, coverUrl) {
+    const cleanCover = sanitizeHttpsOrEmpty(coverUrl, 1000);
+    if (!cleanCover) return '';
+    const docId = getBookDocId(bookId);
+    const bookPath = `users/${uid}/books/${docId}`;
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', docId), {
+        cover: cleanCover,
+        updatedAt: serverTimestamp(),
+      });
+      return cleanCover;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, bookPath);
+    }
+  }
+
+  async function updateBookDetails(uid, bookId, updates) {
+    const docId = getBookDocId(bookId);
+    const bookPath = `users/${uid}/books/${docId}`;
+    const payload = { updatedAt: serverTimestamp() };
+
+    if (updates.status !== undefined && ALLOWED_STATUSES.has(updates.status)) {
+      payload.status = updates.status;
+    }
+    if (updates.format !== undefined) {
+      payload.format = ALLOWED_FORMATS.has(updates.format) ? updates.format : 'novel';
+    }
+    if (updates.isSeries !== undefined) {
+      payload.isSeries = Boolean(updates.isSeries);
+    }
+    if (updates.releaseStatus !== undefined) {
+      payload.releaseStatus = ALLOWED_RELEASE_STATUSES.has(updates.releaseStatus) ? updates.releaseStatus : 'completed';
+    }
+    if (updates.progressCurrent !== undefined) {
+      payload.progressCurrent = normalizeProgressInt(updates.progressCurrent);
+    }
+    if (updates.progressTotal !== undefined) {
+      payload.progressTotal = normalizeProgressInt(updates.progressTotal);
+    }
+    if (Array.isArray(updates.genres)) {
+      const cleanGenres = updates.genres.filter(g => typeof g === 'string' && ALLOWED_GENRES.has(g)).slice(0, 6);
+      if (cleanGenres.length > 0) {
+        payload.genres = cleanGenres;
+      }
+    }
+    if (Array.isArray(updates.tropes)) {
+      payload.tropes = normalizeTropes(updates.tropes);
+    }
+    if (updates.shopUrl !== undefined) {
+      const cleanUrl = sanitizeHttpsOrEmpty(updates.shopUrl, 500);
+      if (cleanUrl) {
+        payload.shopUrl = cleanUrl;
+      }
+    }
+    if (updates.startedDate !== undefined) {
+      payload.startedDate = normalizeDateString(updates.startedDate);
+    }
+    if (updates.finishedDate !== undefined) {
+      payload.finishedDate = normalizeDateString(updates.finishedDate);
+    }
+    if (updates.rereadCount !== undefined) {
+      payload.rereadCount = normalizeRereadCount(updates.rereadCount);
+    }
+    if (updates.isPublic !== undefined) {
+      payload.isPublic = Boolean(updates.isPublic);
+    }
+    if (updates.rating !== undefined) {
+      payload.rating = normalizeHalfStarRating(updates.rating);
+    }
+    if (updates.note !== undefined) {
+      payload.note = String(updates.note || '').trim().slice(0, 140);
+    }
+
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, bookPath);
+    }
+  }
+
+  async function removeBook(uid, bookId) {
+    const docId = getBookDocId(bookId);
+    const bookPath = `users/${uid}/books/${docId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'books', docId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, bookPath);
+    }
+  }
+
+  async function clearUserBooks(uid, bookIds) {
+    if (!Array.isArray(bookIds) || !bookIds.length) return;
+    const colPath = `users/${uid}/books`;
+    try {
+      const batch = writeBatch(db);
+      bookIds.forEach(id => {
+        batch.delete(doc(db, 'users', uid, 'books', getBookDocId(id)));
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, colPath);
+    }
+  }
+
+  function generateEntryId(prefix) {
+    const rand = Math.random().toString(36).slice(2, 8);
+    return `${prefix}_${Date.now()}_${rand}`.slice(0, 64);
+  }
+
+  /* ============================================================================
+     Book Reading Journal Subcollection
+     ============================================================================ */
+  function subscribeBookJournal(uid, bookId, onEntries, onError) {
+    const bookDocId = getBookDocId(bookId);
+    const colPath = `users/${uid}/books/${bookDocId}/journal`;
+    const q = query(
+      collection(db, 'users', uid, 'books', bookDocId, 'journal'),
+      where('ownerId', '==', uid)
+    );
+    return onSnapshot(
+      q,
+      snapshot => {
+        const entries = snapshot.docs.map(d => {
+          const data = d.data() || {};
+          const createdAt = typeof data.createdAt?.toMillis === 'function'
+            ? data.createdAt.toMillis()
+            : Date.now();
+          const updatedAt = typeof data.updatedAt?.toMillis === 'function'
+            ? data.updatedAt.toMillis()
+            : createdAt;
+          return {
+            id: typeof data.id === 'string' ? data.id : d.id,
+            bookId: bookDocId,
+            heading: typeof data.heading === 'string' ? data.heading : '',
+            marker: typeof data.marker === 'string' ? data.marker : '',
+            body: typeof data.body === 'string' ? data.body : '',
+            createdAt,
+            updatedAt,
+          };
+        });
+        entries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        onEntries(entries);
+      },
+      error => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, colPath);
+        } catch (wrapped) {
+          if (typeof onError === 'function') onError(wrapped);
+        }
+      }
+    );
+  }
+
+  async function createJournalEntry(uid, bookId, entry) {
+    const bookDocId = getBookDocId(bookId);
+    const entryId = generateEntryId('j');
+    const entryPath = `users/${uid}/books/${bookDocId}/journal/${entryId}`;
+    const heading = String(entry?.heading || '').trim().slice(0, 120);
+    const marker = String(entry?.marker || '').trim().slice(0, 48);
+    const body = String(entry?.body || '').trim().slice(0, 5000);
+    if (!body) {
+      throw new Error('Please write a reflection before saving.');
+    }
+    try {
+      await setDoc(doc(db, 'users', uid, 'books', bookDocId, 'journal', entryId), {
+        id: entryId,
+        ownerId: uid,
+        bookId: bookDocId,
+        heading,
+        marker,
+        body,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { id: entryId, heading, marker, body };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, entryPath);
+    }
+  }
+
+  async function updateJournalEntry(uid, bookId, entryId, updates) {
+    const bookDocId = getBookDocId(bookId);
+    const cleanId = String(entryId || '').trim().slice(0, 64);
+    const entryPath = `users/${uid}/books/${bookDocId}/journal/${cleanId}`;
+    const heading = String(updates?.heading || '').trim().slice(0, 120);
+    const marker = String(updates?.marker || '').trim().slice(0, 48);
+    const body = String(updates?.body || '').trim().slice(0, 5000);
+    if (!cleanId || !body) {
+      throw new Error('Please write a reflection before saving.');
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', bookDocId, 'journal', cleanId), {
+        heading,
+        marker,
+        body,
+        updatedAt: serverTimestamp(),
+      });
+      return { id: cleanId, heading, marker, body };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, entryPath);
+    }
+  }
+
+  async function deleteJournalEntry(uid, bookId, entryId) {
+    const bookDocId = getBookDocId(bookId);
+    const cleanId = String(entryId || '').trim().slice(0, 64);
+    const entryPath = `users/${uid}/books/${bookDocId}/journal/${cleanId}`;
+    if (!cleanId) return;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'books', bookDocId, 'journal', cleanId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, entryPath);
+    }
+  }
+
+  /* ============================================================================
+     Character & Lore Cheatsheet Subcollection
+     ============================================================================ */
+  function subscribeBookLore(uid, bookId, onEntries, onError) {
+    const bookDocId = getBookDocId(bookId);
+    const colPath = `users/${uid}/books/${bookDocId}/lore`;
+    const q = query(
+      collection(db, 'users', uid, 'books', bookDocId, 'lore'),
+      where('ownerId', '==', uid)
+    );
+    return onSnapshot(
+      q,
+      snapshot => {
+        const entries = snapshot.docs.map(d => {
+          const data = d.data() || {};
+          const createdAt = typeof data.createdAt?.toMillis === 'function'
+            ? data.createdAt.toMillis()
+            : Date.now();
+          const updatedAt = typeof data.updatedAt?.toMillis === 'function'
+            ? data.updatedAt.toMillis()
+            : createdAt;
+          return {
+            id: typeof data.id === 'string' ? data.id : d.id,
+            bookId: bookDocId,
+            name: typeof data.name === 'string' ? data.name : '',
+            category: ALLOWED_LORE_CATEGORIES.has(data.category) ? data.category : 'character',
+            role: typeof data.role === 'string' ? data.role : '',
+            notes: typeof data.notes === 'string' ? data.notes : '',
+            createdAt,
+            updatedAt,
+          };
+        });
+        entries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        onEntries(entries);
+      },
+      error => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, colPath);
+        } catch (wrapped) {
+          if (typeof onError === 'function') onError(wrapped);
+        }
+      }
+    );
+  }
+
+  async function createLoreEntry(uid, bookId, entry) {
+    const bookDocId = getBookDocId(bookId);
+    const loreId = generateEntryId('l');
+    const lorePath = `users/${uid}/books/${bookDocId}/lore/${loreId}`;
+    const name = String(entry?.name || '').trim().slice(0, 100);
+    const category = ALLOWED_LORE_CATEGORIES.has(entry?.category) ? entry.category : 'character';
+    const role = String(entry?.role || '').trim().slice(0, 80);
+    const notes = String(entry?.notes || '').trim().slice(0, 1500);
+    if (!name) {
+      throw new Error('Please enter a name before saving.');
+    }
+    try {
+      await setDoc(doc(db, 'users', uid, 'books', bookDocId, 'lore', loreId), {
+        id: loreId,
+        ownerId: uid,
+        bookId: bookDocId,
+        name,
+        category,
+        role,
+        notes,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { id: loreId, name, category, role, notes };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, lorePath);
+    }
+  }
+
+  async function updateLoreEntry(uid, bookId, loreId, updates) {
+    const bookDocId = getBookDocId(bookId);
+    const cleanId = String(loreId || '').trim().slice(0, 64);
+    const lorePath = `users/${uid}/books/${bookDocId}/lore/${cleanId}`;
+    const name = String(updates?.name || '').trim().slice(0, 100);
+    const category = ALLOWED_LORE_CATEGORIES.has(updates?.category) ? updates.category : 'character';
+    const role = String(updates?.role || '').trim().slice(0, 80);
+    const notes = String(updates?.notes || '').trim().slice(0, 1500);
+    if (!cleanId || !name) {
+      throw new Error('Please enter a name before saving.');
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', bookDocId, 'lore', cleanId), {
+        name,
+        category,
+        role,
+        notes,
+        updatedAt: serverTimestamp(),
+      });
+      return { id: cleanId, name, category, role, notes };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, lorePath);
+    }
+  }
+
+  async function deleteLoreEntry(uid, bookId, loreId) {
+    const bookDocId = getBookDocId(bookId);
+    const cleanId = String(loreId || '').trim().slice(0, 64);
+    const lorePath = `users/${uid}/books/${bookDocId}/lore/${cleanId}`;
+    if (!cleanId) return;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'books', bookDocId, 'lore', cleanId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, lorePath);
+    }
+  }
+
+  /* ============================================================================
+     Reading Milestones Subcollection
+     ============================================================================ */
+  function subscribeBookMilestones(uid, bookId, onEntries, onError) {
+    const bookDocId = getBookDocId(bookId);
+    const colPath = `users/${uid}/books/${bookDocId}/milestones`;
+    const q = query(
+      collection(db, 'users', uid, 'books', bookDocId, 'milestones'),
+      where('ownerId', '==', uid)
+    );
+    return onSnapshot(
+      q,
+      snapshot => {
+        const entries = snapshot.docs.map(d => {
+          const data = d.data() || {};
+          const createdAt = typeof data.createdAt?.toMillis === 'function'
+            ? data.createdAt.toMillis()
+            : Date.now();
+          const updatedAt = typeof data.updatedAt?.toMillis === 'function'
+            ? data.updatedAt.toMillis()
+            : createdAt;
+          return {
+            id: typeof data.id === 'string' ? data.id : d.id,
+            bookId: bookDocId,
+            title: typeof data.title === 'string' ? data.title : '',
+            achievedDate: normalizeDateString(data.achievedDate),
+            note: typeof data.note === 'string' ? data.note : '',
+            createdAt,
+            updatedAt,
+          };
+        });
+        entries.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        onEntries(entries);
+      },
+      error => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, colPath);
+        } catch (wrapped) {
+          if (typeof onError === 'function') onError(wrapped);
+        }
+      }
+    );
+  }
+
+  async function createMilestoneEntry(uid, bookId, entry) {
+    const bookDocId = getBookDocId(bookId);
+    const milestoneId = generateEntryId('m');
+    const milestonePath = `users/${uid}/books/${bookDocId}/milestones/${milestoneId}`;
+    const title = String(entry?.title || '').trim().slice(0, 120);
+    const achievedDate = normalizeDateString(entry?.achievedDate);
+    const note = String(entry?.note || '').trim().slice(0, 240);
+    if (!title) {
+      throw new Error('Please enter a milestone title first.');
+    }
+    try {
+      await setDoc(doc(db, 'users', uid, 'books', bookDocId, 'milestones', milestoneId), {
+        id: milestoneId,
+        ownerId: uid,
+        bookId: bookDocId,
+        title,
+        achievedDate,
+        note,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { id: milestoneId, title, achievedDate, note };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, milestonePath);
+    }
+  }
+
+  async function updateMilestoneEntry(uid, bookId, milestoneId, updates) {
+    const bookDocId = getBookDocId(bookId);
+    const cleanId = String(milestoneId || '').trim().slice(0, 64);
+    const milestonePath = `users/${uid}/books/${bookDocId}/milestones/${cleanId}`;
+    const title = String(updates?.title || '').trim().slice(0, 120);
+    const achievedDate = normalizeDateString(updates?.achievedDate);
+    const note = String(updates?.note || '').trim().slice(0, 240);
+    if (!cleanId || !title) {
+      throw new Error('Please enter a milestone title first.');
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid, 'books', bookDocId, 'milestones', cleanId), {
+        title,
+        achievedDate,
+        note,
+        updatedAt: serverTimestamp(),
+      });
+      return { id: cleanId, title, achievedDate, note };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, milestonePath);
+    }
+  }
+
+  async function deleteMilestoneEntry(uid, bookId, milestoneId) {
+    const bookDocId = getBookDocId(bookId);
+    const cleanId = String(milestoneId || '').trim().slice(0, 64);
+    const milestonePath = `users/${uid}/books/${bookDocId}/milestones/${cleanId}`;
+    if (!cleanId) return;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'books', bookDocId, 'milestones', cleanId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, milestonePath);
+    }
+  }
+
+  return {
+    auth,
+    db,
+    initError,
+    isReady: Boolean(app && db && auth),
+    ensureUserProfile,
+    updateUserProfile,
+    updateYearlyGoal,
+    signInWithGoogle,
+    signOutGoogle,
+    subscribeAuth,
+    subscribeUserBooks,
+    createBook,
+    createBooksBatch,
+    updateBookStatus,
+    updateBookRating,
+    updateBookCover,
+    updateBookDetails,
+    removeBook,
+    clearUserBooks,
+    subscribeBookJournal,
+    createJournalEntry,
+    updateJournalEntry,
+    deleteJournalEntry,
+    subscribeBookLore,
+    createLoreEntry,
+    updateLoreEntry,
+    deleteLoreEntry,
+    subscribeBookMilestones,
+    createMilestoneEntry,
+    updateMilestoneEntry,
+    deleteMilestoneEntry,
+  };
+}
