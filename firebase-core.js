@@ -70,7 +70,6 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   const {
     getAuth,
     initializeAuth,
-    indexedDBLocalPersistence,
     browserLocalPersistence,
     browserSessionPersistence,
     inMemoryPersistence,
@@ -110,7 +109,6 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       auth = initializeAuth(app, {
         popupRedirectResolver: browserPopupRedirectResolver,
         persistence: [
-          indexedDBLocalPersistence,
           browserLocalPersistence,
           browserSessionPersistence,
           inMemoryPersistence,

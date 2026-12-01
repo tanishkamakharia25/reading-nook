@@ -3450,6 +3450,12 @@ function isLikelyInAppBrowser() {
     return /FBAN|FBAV|Instagram|Snapchat|WhatsApp|Line\/|MicroMessenger|Twitter|TikTok|BytedanceWebview|;\s*wv\)/i.test(ua);
 }
 
+function isMobileBrowser() {
+    const ua = navigator.userAgent || '';
+    const isIpadOs = navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua);
+    return isIpadOs || /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+}
+
 function ensureFirebaseClientLoaded() {
     if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
         return Promise.resolve(window.ReadingNookFirebase);
@@ -3484,6 +3490,89 @@ function ensureFirebaseClientLoaded() {
     return firebaseLoadPromise;
 }
 
+async function activateSignedInGoogleUser(fbUser) {
+    if (!fbUser?.uid) return;
+    if (authProvider === 'google' && currentUser?.id === fbUser.uid && unsubscribeFirestoreBooks) {
+        return;
+    }
+
+    // Capture any guest books and custom genres before switching to Firestore library
+    const guestBooks = authProvider === null ? loadLibrary() : [];
+    const guestCustomGenres = authProvider === null ? loadGuestCustomGenres() : [];
+
+    authToken = null;
+    authProvider = 'google';
+    currentUser = {
+        id: fbUser.uid,
+        name: fbUser.displayName || fbUser.email || 'Reader',
+        email: fbUser.email || '',
+        photoURL: fbUser.photoURL || '',
+        avatarId: 'default',
+        yearlyGoal: DEFAULT_YEARLY_GOAL,
+        customGenres: []
+    };
+    updateAuthUI();
+
+    try {
+        const savedProfile = await window.ReadingNookFirebase.ensureUserProfile(fbUser);
+        if (savedProfile) {
+            let resolvedCustomGenres = normalizeCustomGenresList(savedProfile.customGenres);
+            if (resolvedCustomGenres.length === 0 && guestCustomGenres.length > 0 && window.ReadingNookFirebase.updateCustomGenres) {
+                try {
+                    resolvedCustomGenres = normalizeCustomGenresList(
+                        await window.ReadingNookFirebase.updateCustomGenres(fbUser.uid, guestCustomGenres)
+                    );
+                } catch {
+                    // Non-fatal custom genre migration fallback
+                }
+            }
+            customGenres = resolvedCustomGenres;
+            currentUser = {
+                ...currentUser,
+                name: savedProfile.displayName || currentUser.name,
+                photoURL: savedProfile.photoURL ?? currentUser.photoURL,
+                avatarId: savedProfile.avatarId || 'default',
+                yearlyGoal: normalizeYearlyGoal(savedProfile.yearlyGoal),
+                customGenres
+            };
+            updateAuthUI();
+            refreshAllGenrePickers();
+            updateUI();
+        }
+    } catch (err) {
+        showToast(formatSyncError(err));
+        return;
+    }
+
+    stopFirestoreSync();
+    let checkedMigration = false;
+    unsubscribeFirestoreBooks = window.ReadingNookFirebase.subscribeUserBooks(
+        fbUser.uid,
+        async books => {
+            library = books;
+            updateUI();
+
+            if (!checkedMigration && books.length === 0 && guestBooks.length > 0 && !isMigratingLocalBooks) {
+                checkedMigration = true;
+                isMigratingLocalBooks = true;
+                try {
+                    await window.ReadingNookFirebase.createBooksBatch(fbUser.uid, guestBooks);
+                    showToast(`Synced ${guestBooks.length} ${guestBooks.length === 1 ? 'book' : 'books'} to your Google account.`);
+                } catch (err) {
+                    showToast(formatSyncError(err));
+                } finally {
+                    isMigratingLocalBooks = false;
+                }
+            } else {
+                checkedMigration = true;
+            }
+        },
+        err => {
+            showToast(formatSyncError(err));
+        }
+    );
+}
+
 function initFirebaseAuthListener() {
     if (firebaseAuthSubscribed) return;
     if (!window.ReadingNookFirebase || typeof window.ReadingNookFirebase.subscribeAuth !== 'function') {
@@ -3507,82 +3596,7 @@ function initFirebaseAuthListener() {
             }
             return;
         }
-
-        // Capture any guest books and custom genres before switching to Firestore library
-        const guestBooks = authProvider === null ? loadLibrary() : [];
-        const guestCustomGenres = authProvider === null ? loadGuestCustomGenres() : [];
-
-        authToken = null;
-        authProvider = 'google';
-        currentUser = {
-            id: fbUser.uid,
-            name: fbUser.displayName || fbUser.email || 'Reader',
-            email: fbUser.email || '',
-            photoURL: fbUser.photoURL || '',
-            avatarId: 'default',
-            yearlyGoal: DEFAULT_YEARLY_GOAL,
-            customGenres: []
-        };
-        updateAuthUI();
-
-        try {
-            const savedProfile = await window.ReadingNookFirebase.ensureUserProfile(fbUser);
-            if (savedProfile) {
-                let resolvedCustomGenres = normalizeCustomGenresList(savedProfile.customGenres);
-                if (resolvedCustomGenres.length === 0 && guestCustomGenres.length > 0 && window.ReadingNookFirebase.updateCustomGenres) {
-                    try {
-                        resolvedCustomGenres = normalizeCustomGenresList(
-                            await window.ReadingNookFirebase.updateCustomGenres(fbUser.uid, guestCustomGenres)
-                        );
-                    } catch {
-                        // Non-fatal custom genre migration fallback
-                    }
-                }
-                customGenres = resolvedCustomGenres;
-                currentUser = {
-                    ...currentUser,
-                    name: savedProfile.displayName || currentUser.name,
-                    photoURL: savedProfile.photoURL ?? currentUser.photoURL,
-                    avatarId: savedProfile.avatarId || 'default',
-                    yearlyGoal: normalizeYearlyGoal(savedProfile.yearlyGoal),
-                    customGenres
-                };
-                updateAuthUI();
-                refreshAllGenrePickers();
-                updateUI();
-            }
-        } catch (err) {
-            showToast(formatSyncError(err));
-            return;
-        }
-
-        stopFirestoreSync();
-        let checkedMigration = false;
-        unsubscribeFirestoreBooks = window.ReadingNookFirebase.subscribeUserBooks(
-            fbUser.uid,
-            async books => {
-                library = books;
-                updateUI();
-
-                if (!checkedMigration && books.length === 0 && guestBooks.length > 0 && !isMigratingLocalBooks) {
-                    checkedMigration = true;
-                    isMigratingLocalBooks = true;
-                    try {
-                        await window.ReadingNookFirebase.createBooksBatch(fbUser.uid, guestBooks);
-                        showToast(`Synced ${guestBooks.length} ${guestBooks.length === 1 ? 'book' : 'books'} to your Google account.`);
-                    } catch (err) {
-                        showToast(formatSyncError(err));
-                    } finally {
-                        isMigratingLocalBooks = false;
-                    }
-                } else {
-                    checkedMigration = true;
-                }
-            },
-            err => {
-                showToast(formatSyncError(err));
-            }
-        );
+        await activateSignedInGoogleUser(fbUser);
     });
 }
 
@@ -3616,6 +3630,10 @@ async function handleGoogleLogin() {
         }
 
         const user = await signInPromise;
+        initFirebaseAuthListener();
+        if (user) {
+            await activateSignedInGoogleUser(user);
+        }
         closeAuthModal();
         showToast(`Signed in as ${user.displayName || user.email || 'Reader'}.`);
     } catch (err) {
@@ -3660,7 +3678,9 @@ function openAuthModal(mode = 'login') {
     const focusTarget = mode === 'register'
         ? document.getElementById('auth-name')
         : document.getElementById('auth-email');
-    focusTarget.focus();
+    if (!isMobileBrowser()) {
+        focusTarget.focus();
+    }
 }
 
 function closeAuthModal() {
