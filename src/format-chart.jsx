@@ -35,6 +35,9 @@ function inferBookFormat(book) {
 }
 
 function getBookCompletionYear(book, currentYear) {
+  if (typeof book?.finishedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(book.finishedDate.trim())) {
+    return Number(book.finishedDate.trim().slice(0, 4));
+  }
   const candidates = [book?.finishedAt, book?.updatedAt, book?.createdAt];
   for (const raw of candidates) {
     if (typeof raw === 'number' && Number.isFinite(raw) && raw > 946684800000) {

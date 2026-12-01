@@ -3445,46 +3445,41 @@ function loadFirebaseViaBrowserModule() {
         });
 }
 
+function isLikelyInAppBrowser() {
+    const ua = navigator.userAgent || '';
+    return /FBAN|FBAV|Instagram|Snapchat|WhatsApp|Line\/|MicroMessenger|Twitter|TikTok|BytedanceWebview|;\s*wv\)/i.test(ua);
+}
+
 function ensureFirebaseClientLoaded() {
     if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
         return Promise.resolve(window.ReadingNookFirebase);
     }
     if (firebaseLoadPromise) return firebaseLoadPromise;
 
-    firebaseLoadPromise = new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = `./public/firebase-client.js?v=${Date.now()}`;
-        script.async = true;
-        script.onload = () => {
-            if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
+    firebaseLoadPromise = loadFirebaseViaBrowserModule()
+        .then(api => {
+            firebaseLoadPromise = null;
+            return api;
+        })
+        .catch(() => new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = `./public/firebase-client.js?v=${Date.now()}`;
+            script.async = true;
+            script.onload = () => {
                 firebaseLoadPromise = null;
-                initFirebaseAuthListener();
-                resolve(window.ReadingNookFirebase);
-                return;
-            }
-            loadFirebaseViaBrowserModule()
-                .then(api => {
-                    firebaseLoadPromise = null;
-                    resolve(api);
-                })
-                .catch(err => {
-                    firebaseLoadPromise = null;
-                    reject(err instanceof Error ? err : new Error('Could not reach the Firebase sign-in script.'));
-                });
-        };
-        script.onerror = () => {
-            loadFirebaseViaBrowserModule()
-                .then(api => {
-                    firebaseLoadPromise = null;
-                    resolve(api);
-                })
-                .catch(err => {
-                    firebaseLoadPromise = null;
-                    reject(err instanceof Error ? err : new Error('Could not reach the Firebase sign-in script.'));
-                });
-        };
-        document.head.appendChild(script);
-    });
+                if (window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function') {
+                    initFirebaseAuthListener();
+                    resolve(window.ReadingNookFirebase);
+                } else {
+                    reject(new Error('Could not reach the Firebase sign-in script.'));
+                }
+            };
+            script.onerror = () => {
+                firebaseLoadPromise = null;
+                reject(new Error('Could not reach the Firebase sign-in script.'));
+            };
+            document.head.appendChild(script);
+        }));
 
     return firebaseLoadPromise;
 }
@@ -3599,24 +3594,53 @@ async function handleGoogleLogin() {
     googleBtn.textContent = 'Connecting to Google...';
 
     try {
-        const fb = await ensureFirebaseClientLoaded();
-        if (fb.initError) {
-            showAuthError(`Google Sign-In could not initialize: ${fb.initError}`);
-            return;
+        // Call signInWithGoogle synchronously before any await when already loaded so mobile browsers keep the tap gesture
+        const readyFb = window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogle === 'function'
+            ? window.ReadingNookFirebase
+            : null;
+
+        let signInPromise;
+        if (readyFb) {
+            if (readyFb.initError) {
+                showAuthError(`Google Sign-In could not initialize: ${readyFb.initError}`);
+                return;
+            }
+            signInPromise = readyFb.signInWithGoogle();
+        } else {
+            const fb = await ensureFirebaseClientLoaded();
+            if (fb.initError) {
+                showAuthError(`Google Sign-In could not initialize: ${fb.initError}`);
+                return;
+            }
+            signInPromise = fb.signInWithGoogle();
         }
-        const user = await fb.signInWithGoogle();
+
+        const user = await signInPromise;
         closeAuthModal();
         showToast(`Signed in as ${user.displayName || user.email || 'Reader'}.`);
     } catch (err) {
         const code = err?.code || '';
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-            clearAuthError();
+            if (isLikelyInAppBrowser()) {
+                showAuthError('In-app browsers often block Google Sign-In popups. Tap the menu (⋮) and choose Open in Chrome or Safari.');
+            } else {
+                clearAuthError();
+            }
         } else if (code === 'auth/popup-blocked') {
-            showAuthError('Popup was blocked by your browser. Please allow popups and try again.');
+            showAuthError(isLikelyInAppBrowser()
+                ? 'Popup was blocked inside this in-app browser. Open this link in Chrome or Safari to sign in with Google.'
+                : 'Popup was blocked by your browser. Please allow popups for this site and tap Continue with Google again.');
         } else if (code === 'auth/unauthorized-domain') {
             showAuthError('This app URL is not yet authorized for Google Sign-In in Firebase Authentication.');
+        } else if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
+            showAuthError('This browser blocks storage or popups for Google Sign-In. Please open the page in Chrome or Safari (outside Private/Incognito mode).');
+        } else if (code === 'auth/network-request-failed') {
+            showAuthError('Network error while contacting Google Sign-In. Please check your connection and try again.');
         } else {
-            showAuthError(err?.message && !code ? err.message : 'Could not sign in with Google right now. Please try again.');
+            const detail = code ? ` (${code})` : '';
+            showAuthError(err?.message && !code
+                ? err.message
+                : `Could not sign in with Google right now${detail}. If you are on mobile, try opening in Chrome or Safari.`);
         }
     } finally {
         googleBtn.disabled = false;
@@ -3628,6 +3652,10 @@ function openAuthModal(mode = 'login') {
     switchAuthMode(mode);
     document.getElementById('auth-form').reset();
     clearAuthError();
+    const inAppHint = document.getElementById('auth-inapp-hint');
+    if (inAppHint) {
+        inAppHint.classList.toggle('hidden', !isLikelyInAppBrowser());
+    }
     document.getElementById('auth-overlay').classList.add('is-open');
     const focusTarget = mode === 'register'
         ? document.getElementById('auth-name')
@@ -4230,6 +4258,35 @@ function toggleFormatFilterFromChart(formatKey) {
     updateUI();
 }
 
+let formatChartScope = 'year'; // 'year' | 'all'
+let formatChartType = 'bar';   // 'bar' | 'donut'
+
+function setFormatChartScope(nextScope) {
+    formatChartScope = nextScope === 'all' ? 'all' : 'year';
+    renderFormatDistributionChart();
+}
+
+function setFormatChartType(nextType) {
+    formatChartType = nextType === 'donut' ? 'donut' : 'bar';
+    renderFormatDistributionChart();
+}
+
+function getFallbackBookCompletionYear(book, currentYear) {
+    const iso = normalizeIsoDateInput(book?.finishedDate);
+    if (iso) return Number(iso.slice(0, 4));
+    const candidates = [book?.finishedAt, book?.updatedAt, book?.createdAt];
+    for (const raw of candidates) {
+        if (typeof raw === 'number' && Number.isFinite(raw) && raw > 946684800000) {
+            return new Date(raw).getFullYear();
+        }
+        if (typeof raw === 'string' && raw.trim()) {
+            const parsed = Date.parse(raw);
+            if (Number.isFinite(parsed)) return new Date(parsed).getFullYear();
+        }
+    }
+    return currentYear;
+}
+
 function renderFormatDistributionChart() {
     const container = document.getElementById('format-distribution-root');
     if (!container) return;
@@ -4243,102 +4300,153 @@ function renderFormatDistributionChart() {
         return;
     }
 
-    // Zero-build SVG fallback (for static GitHub Pages when public/format-chart.js isn't bundled)
+    // Zero-build SVG/HTML fallback with full feature parity (for static GitHub Pages)
     const year = new Date().getFullYear();
-    const formatPalette = {
-        novel: '#B86B82',
-        manhwa: '#5A9AA8',
-        manga: '#7A86B6',
-        manhua: '#967BB6',
-        webnovel: '#C28B60',
-        'light-novel': '#6B9C7C',
-    };
+    const isDark = isDarkThemeActive();
+    const formatConfig = [
+        { key: 'novel', label: 'Novels', light: '#C97890', dark: '#E49CB2' },
+        { key: 'manhwa', label: 'Manhwa', light: '#6E8FC4', dark: '#8FB0E4' },
+        { key: 'manhua', label: 'Manhua', light: '#997CC2', dark: '#B99CE0' },
+        { key: 'manga', label: 'Manga', light: '#D28C68', dark: '#E6A887' },
+        { key: 'webnovel', label: 'Webnovels', light: '#5F9A8B', dark: '#82BBA9' },
+        { key: 'light-novel', label: 'Light Novels', light: '#C69D59', dark: '#DFB977' },
+    ];
+
+    const safeBooks = Array.isArray(library) ? library : [];
+    const sourceBooks = formatChartScope === 'year'
+        ? safeBooks.filter(b => b.status === 'read' && getFallbackBookCompletionYear(b, year) === year)
+        : safeBooks;
+
     const counts = {};
-    const readThisYear = library.filter(b => {
-        if (b.status !== 'read') return false;
-        const d = normalizeIsoDateInput(b.finishedDate);
-        if (d) return Number(d.slice(0, 4)) === year;
-        const ts = b.updatedAt || b.createdAt || b.id;
-        return new Date(ts).getFullYear() === year;
-    });
-    const sourceBooks = readThisYear.length ? readThisYear : library.filter(b => b.status === 'read');
-    const total = sourceBooks.length;
     sourceBooks.forEach(b => {
         const fmt = getBookFormat(b);
         counts[fmt] = (counts[fmt] || 0) + 1;
     });
-    const rows = Object.entries(counts)
-        .map(([key, count]) => ({
-            key,
-            label: getFormatMeta(key).plural,
-            count,
-            pct: total ? Math.round((count / total) * 100) : 0,
-            color: formatPalette[key] || '#B86B82',
-        }))
+
+    const total = sourceBooks.length;
+    const rows = formatConfig
+        .map(cfg => {
+            const count = counts[cfg.key] || 0;
+            return {
+                key: cfg.key,
+                label: cfg.label,
+                count,
+                pct: total ? Math.round((count / total) * 100) : 0,
+                color: isDark ? cfg.dark : cfg.light,
+            };
+        })
+        .filter(r => r.count > 0)
         .sort((a, b) => b.count - a.count);
 
-    const subtitle = total
-        ? `${total} finished ${total === 1 ? 'title' : 'titles'} across ${rows.length} ${rows.length === 1 ? 'format' : 'formats'}`
-        : `Finish a book to see your ${year} format breakdown.`;
+    const activeFormatsCount = rows.length;
+    const titleText = formatChartScope === 'year' ? `${year} reading mix` : 'Library format mix';
+    const subtitleText = total > 0
+        ? (formatChartScope === 'year'
+            ? `${total} ${total === 1 ? 'title' : 'titles'} finished across ${activeFormatsCount} ${activeFormatsCount === 1 ? 'format' : 'formats'} in ${year}`
+            : `${total} ${total === 1 ? 'title' : 'titles'} shelved across ${activeFormatsCount} ${activeFormatsCount === 1 ? 'format' : 'formats'}`)
+        : (formatChartScope === 'year'
+            ? `No finished titles recorded in ${year} yet`
+            : 'Your shelf is empty right now');
+
+    const headerHtml = `
+        <div class="fc-header">
+            <div class="fc-heading-group">
+                <h2 class="fc-title">${escapeHtml(titleText)}</h2>
+                <p class="fc-subtitle">${escapeHtml(subtitleText)}</p>
+            </div>
+            <div class="fc-controls">
+                <div class="fc-segmented" role="group" aria-label="Timeframe">
+                    <button type="button" class="fc-seg-btn ${formatChartScope === 'year' ? 'active' : ''}" onclick="setFormatChartScope('year')">Read in ${year}</button>
+                    <button type="button" class="fc-seg-btn ${formatChartScope === 'all' ? 'active' : ''}" onclick="setFormatChartScope('all')">All Shelves</button>
+                </div>
+                <div class="fc-segmented" role="group" aria-label="Chart style">
+                    <button type="button" class="fc-seg-btn ${formatChartType === 'bar' ? 'active' : ''}" onclick="setFormatChartType('bar')">Bars</button>
+                    <button type="button" class="fc-seg-btn ${formatChartType === 'donut' ? 'active' : ''}" onclick="setFormatChartType('donut')">Donut</button>
+                </div>
+            </div>
+        </div>
+    `;
 
     if (!total) {
+        const emptyCopy = formatChartScope === 'year'
+            ? `Finish and rate a novel, manhwa, manhua, or manga to see your ${year} reading breakdown here.`
+            : 'Add a few titles to your shelf to visualize your format distribution.';
+        const previewBtn = formatChartScope === 'year' && safeBooks.length > 0
+            ? `<button type="button" class="btn-secondary btn-compact" onclick="setFormatChartScope('all')">Preview all shelves (${safeBooks.length})</button>`
+            : '';
         container.innerHTML = `<div class="panel format-chart-panel">
-            <div class="fc-header">
-                <div class="fc-heading-group">
-                    <h2 class="fc-title">Formats read in ${year}</h2>
-                    <p class="fc-subtitle">${escapeHtml(subtitle)}</p>
-                </div>
+            ${headerHtml}
+            <div class="fc-empty">
+                <p class="fc-empty-copy">${escapeHtml(emptyCopy)}</p>
+                ${previewBtn}
             </div>
         </div>`;
         return;
     }
 
-    const r = 64;
-    const circ = 2 * Math.PI * r;
-    let offset = 0;
-    const segments = rows.map(row => {
-        const len = (row.count / total) * circ;
-        const dash = `${len} ${Math.max(0, circ - len)}`;
-        const seg = `<circle cx="90" cy="90" r="${r}" fill="none" stroke="${row.color}" stroke-width="20" stroke-dasharray="${dash}" stroke-dashoffset="${-offset}" transform="rotate(-90 90 90)"/>`;
-        offset += len;
-        return seg;
-    }).join('');
+    let chartStageHtml = '';
+    if (formatChartType === 'bar') {
+        const maxCount = Math.max(1, ...rows.map(r => r.count));
+        const barsHtml = rows.map(row => {
+            const widthPct = Math.max(4, Math.round((row.count / maxCount) * 100));
+            const dimmed = activeFormatFilter && activeFormatFilter !== 'all' && activeFormatFilter !== row.key;
+            return `<button type="button" class="fc-bar-row${dimmed ? ' is-dimmed' : ''}" onclick="toggleFormatFilterFromChart('${escapeHtml(row.key)}')" title="Filter shelves by ${escapeHtml(row.label)}: ${row.count} (${row.pct}%)">
+                <span class="fc-bar-label">${escapeHtml(row.label)}</span>
+                <span class="fc-bar-track" aria-hidden="true">
+                    <span class="fc-bar-fill" style="width:${widthPct}%;background:${row.color}"></span>
+                </span>
+                <span class="fc-bar-count mono-num">${row.count}</span>
+            </button>`;
+        }).join('');
+        chartStageHtml = `<div class="fc-bars-list" aria-label="Format distribution bar chart">${barsHtml}</div>`;
+    } else {
+        const r = 64;
+        const circ = 2 * Math.PI * r;
+        const gap = rows.length > 1 ? 3 : 0;
+        let offset = 0;
+        const segments = rows.map(row => {
+            const rawLen = (row.count / total) * circ;
+            const visibleLen = Math.max(2, rawLen - gap);
+            const dash = `${visibleLen} ${Math.max(0, circ - visibleLen)}`;
+            const dimmed = activeFormatFilter && activeFormatFilter !== 'all' && activeFormatFilter !== row.key;
+            const seg = `<circle class="fc-donut-slice${dimmed ? ' is-dimmed' : ''}" cx="90" cy="90" r="${r}" fill="none" stroke="${row.color}" stroke-width="22" stroke-dasharray="${dash}" stroke-dashoffset="${-offset}" transform="rotate(-90 90 90)" onclick="toggleFormatFilterFromChart('${escapeHtml(row.key)}')"><title>${escapeHtml(row.label)}: ${row.count} (${row.pct}%)</title></circle>`;
+            offset += rawLen;
+            return seg;
+        }).join('');
+
+        chartStageHtml = `<div class="fc-donut-wrap">
+            <svg viewBox="0 0 180 180" width="180" height="180" style="display:block;margin:0 auto;max-width:100%;height:100%" role="img" aria-label="Format distribution donut chart">
+                ${segments}
+            </svg>
+            <div class="fc-donut-center" aria-hidden="true">
+                <span class="fc-donut-total mono-num">${total}</span>
+                <span class="fc-donut-caption">${formatChartScope === 'year' ? `in ${year}` : 'total'}</span>
+            </div>
+        </div>`;
+    }
 
     const listHtml = rows.map(row => {
         const selected = activeFormatFilter === row.key;
-        return `<button type="button" class="fc-breakdown-row${selected ? ' is-selected' : ''}" onclick="toggleFormatFilterFromChart('${escapeHtml(row.key)}')">
+        return `<button type="button" class="fc-breakdown-row${selected ? ' is-selected' : ''}" onclick="toggleFormatFilterFromChart('${escapeHtml(row.key)}')" title="Filter shelves by ${escapeHtml(row.label)}">
             <span class="fc-row-left">
-                <span class="fc-row-swatch" style="background:${row.color}"></span>
+                <span class="fc-row-swatch" style="background:${row.color}" aria-hidden="true"></span>
                 <span class="fc-row-name">${escapeHtml(row.label)}</span>
             </span>
             <span class="fc-row-right mono-num">
                 <span class="fc-row-count">${row.count}</span>
-                <span class="fc-row-sep">·</span>
-                <span>${row.pct}%</span>
+                <span class="fc-row-sep" aria-hidden="true">·</span>
+                <span class="fc-row-pct">${row.pct}%</span>
             </span>
         </button>`;
     }).join('');
 
     container.innerHTML = `<div class="panel format-chart-panel">
-        <div class="fc-header">
-            <div class="fc-heading-group">
-                <h2 class="fc-title">Formats read in ${year}</h2>
-                <p class="fc-subtitle">${escapeHtml(subtitle)}</p>
-            </div>
-        </div>
+        ${headerHtml}
         <div class="fc-body">
-            <div class="fc-chart-stage">
-                <div class="fc-donut-wrap">
-                    <svg viewBox="0 0 180 180" width="180" height="180" style="display:block;margin:0 auto;max-width:100%;height:100%" aria-hidden="true">
-                        ${segments}
-                    </svg>
-                    <div class="fc-donut-center">
-                        <span class="fc-donut-total mono-num">${total}</span>
-                        <span class="fc-donut-caption">${total === 1 ? 'title' : 'titles'}</span>
-                    </div>
-                </div>
+            <div class="fc-chart-stage" aria-label="Format distribution chart">
+                ${chartStageHtml}
             </div>
-            <div class="fc-breakdown-list">
+            <div class="fc-breakdown-list" aria-label="Format counts">
                 ${listHtml}
                 ${activeFormatFilter !== 'all' ? `<button type="button" class="fc-clear-filter-btn" onclick="toggleFormatFilterFromChart('all')">Show all formats</button>` : ''}
             </div>
