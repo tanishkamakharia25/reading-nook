@@ -21,6 +21,36 @@ const ALLOWED_FORMATS = new Set(['novel', 'webnovel', 'light-novel', 'manhwa', '
 const ALLOWED_RELEASE_STATUSES = new Set(['completed', 'ongoing', 'hiatus']);
 const ALLOWED_STATUSES = new Set(['tbr', 'reading', 'read', 'dnf']);
 const ALLOWED_LORE_CATEGORIES = new Set(['character', 'faction', 'place', 'term']);
+const GENRE_LABEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9 &/\-'()]*$/;
+const MAX_CUSTOM_GENRES = 30;
+
+function sanitizeGenreLabel(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 32);
+  if (!cleaned || !GENRE_LABEL_RE.test(cleaned)) return '';
+  return cleaned;
+}
+
+function normalizeGenresList(raw, limit = 6) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const label = sanitizeGenreLabel(item);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function normalizeCustomGenres(raw) {
+  return normalizeGenresList(raw, MAX_CUSTOM_GENRES);
+}
+
 const ALLOWED_AVATARS = new Set([
   'default', 'sleepy-cat', 'tea-bunny', 'bookish-fox',
   'froggy-reader', 'cloud-bear', 'moon-owl',
@@ -196,8 +226,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       : `https://www.amazon.in/s?k=${encodeURIComponent(`${title} ${author}`)}`;
     const shopUrl = sanitizeHttpsOrEmpty(book.shopUrl, 500) || defaultLink.slice(0, 500);
 
-    const rawGenres = Array.isArray(book.genres) ? book.genres : [];
-    const genres = rawGenres.filter(g => typeof g === 'string' && ALLOWED_GENRES.has(g)).slice(0, 6);
+    const genres = normalizeGenresList(book.genres, 6);
     const tropes = normalizeTropes(book.tropes);
     const status = ALLOWED_STATUSES.has(book.status) ? book.status : 'tbr';
     const rating = normalizeHalfStarRating(book.rating);
@@ -278,6 +307,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
           photoURL: defaultPhoto,
           avatarId: 'default',
           yearlyGoal: 12,
+          customGenres: [],
         };
         try {
           await setDoc(ref, {
@@ -322,6 +352,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
         photoURL: savedPhoto,
         avatarId: savedAvatar,
         yearlyGoal: savedGoal,
+        customGenres: normalizeCustomGenres(data.customGenres),
       };
     })();
 
@@ -358,6 +389,20 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
         updatedAt: serverTimestamp(),
       });
       return cleanGoal;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, userPath);
+    }
+  }
+
+  async function updateCustomGenres(uid, customGenres) {
+    const userPath = `users/${uid}`;
+    const cleanGenres = normalizeCustomGenres(customGenres);
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        customGenres: cleanGenres,
+        updatedAt: serverTimestamp(),
+      });
+      return cleanGenres;
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, userPath);
     }
@@ -547,7 +592,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       payload.progressTotal = normalizeProgressInt(updates.progressTotal);
     }
     if (Array.isArray(updates.genres)) {
-      const cleanGenres = updates.genres.filter(g => typeof g === 'string' && ALLOWED_GENRES.has(g)).slice(0, 6);
+      const cleanGenres = normalizeGenresList(updates.genres, 6);
       if (cleanGenres.length > 0) {
         payload.genres = cleanGenres;
       }
@@ -947,6 +992,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     ensureUserProfile,
     updateUserProfile,
     updateYearlyGoal,
+    updateCustomGenres,
     signInWithGoogle,
     signOutGoogle,
     subscribeAuth,

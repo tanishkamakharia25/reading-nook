@@ -23,6 +23,7 @@ export const {
   ensureUserProfile,
   updateUserProfile,
   updateYearlyGoal,
+  updateCustomGenres,
   signInWithGoogle,
   signOutGoogle,
   subscribeAuth,

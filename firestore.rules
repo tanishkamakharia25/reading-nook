@@ -81,25 +81,29 @@ service cloud.firestore {
         && val in [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
     }
 
+    function isValidGenreLabel(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 32
+        && val.matches('^[a-zA-Z0-9][a-zA-Z0-9 &/\\-\'()]*$');
+    }
+
     function isValidGenresList(listVal) {
       return listVal is list
         && listVal.size() >= 1
         && listVal.size() <= 6
-        && listVal[0] is string
-        && listVal.hasOnly([
-          // Core Fiction & Moods
-          'Literary Fiction', 'Contemporary', 'Historical', 'Mystery',
-          'Thriller', 'Horror', 'Psychological', 'Non-Fiction',
-          // Speculative & Action
-          'Fantasy', 'Sci-Fi', 'Action', 'Supernatural', 'Dark Fantasy',
-          'Isekai / Regression', 'Murim / Martial Arts',
-          'Xianxia / Cultivation', 'System / LitRPG',
-          // Romance & Slice of Life
-          'Romance', 'Romantasy', 'Historical Romance',
-          'Slice of Life', 'Comedy', 'Drama', 'BL / GL',
-          // Legacy labels preserved for older saved books
-          'Fiction', 'Academic', 'Dark', 'Manhwa', 'Manhua'
-        ]);
+        && isValidGenreLabel(listVal[0])
+        && (listVal.size() < 2 || isValidGenreLabel(listVal[1]))
+        && (listVal.size() < 3 || isValidGenreLabel(listVal[2]))
+        && (listVal.size() < 4 || isValidGenreLabel(listVal[3]))
+        && (listVal.size() < 5 || isValidGenreLabel(listVal[4]))
+        && (listVal.size() < 6 || isValidGenreLabel(listVal[5]));
+    }
+
+    function isValidCustomGenresList(listVal) {
+      return listVal is list
+        && listVal.size() <= 30
+        && (listVal.size() == 0 || isValidGenreLabel(listVal[0]));
     }
 
     function isValidTropesList(listVal) {
@@ -125,7 +129,7 @@ service cloud.firestore {
     // =========================================================================
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'customGenres', 'createdAt', 'updatedAt'])
         && data.uid is string
         && isValidId(data.uid)
         && data.uid == userId
@@ -136,6 +140,7 @@ service cloud.firestore {
         && isValidHttpsOrEmpty(data.photoURL, 500)
         && isValidAvatarId(data.avatarId)
         && isValidYearlyGoal(data.yearlyGoal)
+        && (!('customGenres' in data) || isValidCustomGenresList(data.customGenres))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -195,7 +200,7 @@ service cloud.firestore {
     }
 
     function isProfileUpdateAction() {
-      return incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'updatedAt'])
+      return incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'customGenres', 'updatedAt'])
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;

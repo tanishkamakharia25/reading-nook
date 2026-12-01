@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./style.css?v=20261130b">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -219,14 +219,29 @@
                                 <span class="field-label">Genres</span>
                                 <span class="field-sub" id="genre-selected-count">Optional · up to 6</span>
                             </div>
-                            <div class="genre-cat-tabs" role="tablist" aria-label="Genre categories" id="composer-genre-tabs">
-                                <button type="button" role="tab" class="genre-cat-btn active" data-genre-cat="all" aria-selected="true" onclick="selectComposerGenreCategory('all')">All</button>
-                                <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="fiction" aria-selected="false" onclick="selectComposerGenreCategory('fiction')">Fiction</button>
-                                <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="speculative" aria-selected="false" onclick="selectComposerGenreCategory('speculative')">Fantasy &amp; Action</button>
-                                <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="romance" aria-selected="false" onclick="selectComposerGenreCategory('romance')">Romance &amp; Life</button>
-                            </div>
-                            <div id="genre-selector" role="group" aria-label="Select genres">
-                                <div id="checkbox-list" class="genre-grid"></div>
+                            <button type="button" id="composer-genre-toggle" class="genre-picker-toggle" aria-expanded="false" aria-controls="composer-genre-drawer" onclick="toggleComposerGenrePicker()">
+                                <span id="composer-genre-toggle-label">Choose genres</span>
+                                <svg class="genre-toggle-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                    <path d="M5.5 7.5L10 12L14.5 7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <div id="composer-selected-genres" class="selected-genres-row hidden" aria-live="polite"></div>
+                            <div id="composer-genre-drawer" class="genre-drawer hidden">
+                                <input type="text" id="composer-genre-search" class="genre-search-mini" placeholder="Filter genres..." autocomplete="off" oninput="applyComposerGenreCategory()">
+                                <div class="genre-cat-tabs" role="tablist" aria-label="Genre categories" id="composer-genre-tabs">
+                                    <button type="button" role="tab" class="genre-cat-btn active" data-genre-cat="all" aria-selected="true" onclick="selectComposerGenreCategory('all')">All</button>
+                                    <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="fiction" aria-selected="false" onclick="selectComposerGenreCategory('fiction')">Fiction</button>
+                                    <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="speculative" aria-selected="false" onclick="selectComposerGenreCategory('speculative')">Fantasy &amp; Action</button>
+                                    <button type="button" role="tab" class="genre-cat-btn" data-genre-cat="romance" aria-selected="false" onclick="selectComposerGenreCategory('romance')">Romance &amp; Life</button>
+                                    <button type="button" role="tab" class="genre-cat-btn hidden" id="composer-genre-tab-custom" data-genre-cat="custom" aria-selected="false" onclick="selectComposerGenreCategory('custom')">Custom</button>
+                                </div>
+                                <div id="genre-selector" role="group" aria-label="Select genres">
+                                    <div id="checkbox-list" class="genre-grid"></div>
+                                </div>
+                                <div class="custom-genre-add-row">
+                                    <input type="text" id="composer-custom-genre-input" class="genre-search-mini" placeholder="Add your own genre (e.g. Dark Academia)..." autocomplete="off" maxlength="32" onkeydown="handleCustomGenreKeydown(event, 'composer')">
+                                    <button type="button" class="btn-secondary btn-compact" onclick="handleAddCustomGenre('composer')">+ Add</button>
+                                </div>
                             </div>
                         </div>
 
@@ -237,13 +252,17 @@
                 <section class="genre-index-section" aria-labelledby="genre-index-heading">
                     <div class="genre-index-header">
                         <h2 id="genre-index-heading" class="index-title">Explore by genre</h2>
-                        <button type="button" id="clear-genre-btn" class="text-action hidden" onclick="clearGenreFilter()">Show all</button>
+                        <div class="genre-index-actions">
+                            <button type="button" id="clear-genre-btn" class="text-action hidden" onclick="clearGenreFilter()">Clear filter</button>
+                            <button type="button" id="toggle-all-genres-btn" class="text-action" onclick="toggleShowAllLegendGenres()">Browse all 24</button>
+                        </div>
                     </div>
-                    <div class="genre-cat-tabs genre-index-tabs" role="tablist" aria-label="Filter genre index">
+                    <div id="legend-genre-tabs" class="genre-cat-tabs genre-index-tabs hidden" role="tablist" aria-label="Filter genre index">
                         <button type="button" role="tab" class="genre-cat-btn active" data-legend-cat="all" aria-selected="true" onclick="selectLegendGenreCategory('all')">All</button>
                         <button type="button" role="tab" class="genre-cat-btn" data-legend-cat="fiction" aria-selected="false" onclick="selectLegendGenreCategory('fiction')">Fiction</button>
                         <button type="button" role="tab" class="genre-cat-btn" data-legend-cat="speculative" aria-selected="false" onclick="selectLegendGenreCategory('speculative')">Action</button>
                         <button type="button" role="tab" class="genre-cat-btn" data-legend-cat="romance" aria-selected="false" onclick="selectLegendGenreCategory('romance')">Romance</button>
+                        <button type="button" role="tab" class="genre-cat-btn hidden" id="legend-genre-tab-custom" data-legend-cat="custom" aria-selected="false" onclick="selectLegendGenreCategory('custom')">Custom</button>
                     </div>
                     <div class="genre-legend" id="legend"></div>
                 </section>
@@ -647,8 +666,22 @@
                         <span class="field-label">Genres</span>
                         <span class="field-sub" id="edit-genre-count">Select 1–6</span>
                     </div>
+                    <div class="edit-genre-controls">
+                        <div class="genre-cat-tabs" role="tablist" aria-label="Edit genre categories" id="edit-genre-tabs">
+                            <button type="button" role="tab" class="genre-cat-btn active" data-edit-genre-cat="all" aria-selected="true" onclick="selectEditGenreCategory('all')">All</button>
+                            <button type="button" role="tab" class="genre-cat-btn" data-edit-genre-cat="fiction" aria-selected="false" onclick="selectEditGenreCategory('fiction')">Fiction</button>
+                            <button type="button" role="tab" class="genre-cat-btn" data-edit-genre-cat="speculative" aria-selected="false" onclick="selectEditGenreCategory('speculative')">Fantasy &amp; Action</button>
+                            <button type="button" role="tab" class="genre-cat-btn" data-edit-genre-cat="romance" aria-selected="false" onclick="selectEditGenreCategory('romance')">Romance &amp; Life</button>
+                            <button type="button" role="tab" class="genre-cat-btn hidden" id="edit-genre-tab-custom" data-edit-genre-cat="custom" aria-selected="false" onclick="selectEditGenreCategory('custom')">Custom</button>
+                        </div>
+                        <input type="text" id="edit-genre-search" class="genre-search-mini" placeholder="Filter genres..." autocomplete="off" oninput="applyEditGenreCategory()">
+                    </div>
                     <div id="edit-genre-selector" class="edit-genre-selector" role="group" aria-label="Edit genres">
                         <div id="edit-checkbox-list" class="genre-grid"></div>
+                    </div>
+                    <div class="custom-genre-add-row">
+                        <input type="text" id="edit-custom-genre-input" class="genre-search-mini" placeholder="Add your own genre (e.g. Dark Academia)..." autocomplete="off" maxlength="32" onkeydown="handleCustomGenreKeydown(event, 'edit')">
+                        <button type="button" class="btn-secondary btn-compact" onclick="handleAddCustomGenre('edit')">+ Add</button>
                     </div>
                 </div>
 
@@ -1267,6 +1300,6 @@
 
     <script src="./public/firebase-client.js"></script>
     <script src="./public/format-chart.js"></script>
-    <script src="./app.js"></script>
+    <script src="./app.js?v=20261130b"></script>
 </body>
 </html>

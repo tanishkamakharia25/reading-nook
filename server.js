@@ -36,8 +36,37 @@ const ALLOWED_GENRES = new Set([
   // Legacy labels preserved for compatibility
   'Fiction', 'Academic', 'Dark', 'Manhwa', 'Manhua',
 ]);
+const GENRE_LABEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9 &/\-'()]*$/;
+const MAX_CUSTOM_GENRES = 30;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BOOKS_PER_USER = 500;
+
+function sanitizeGenreLabel(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 32);
+  if (!cleaned || !GENRE_LABEL_RE.test(cleaned)) return '';
+  return cleaned;
+}
+
+function normalizeGenresList(raw, limit = 6) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const label = sanitizeGenreLabel(item);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function normalizeCustomGenres(raw) {
+  return normalizeGenresList(raw, MAX_CUSTOM_GENRES);
+}
 
 // In-memory rate limiter for auth endpoints (per IP)
 const authAttempts = new Map();
@@ -200,8 +229,7 @@ function sanitizeBooks(input) {
     const progressCurrent = normalizeProgressInt(item.progressCurrent);
     const progressTotal = normalizeProgressInt(item.progressTotal);
     const status = ALLOWED_STATUSES.has(item.status) ? item.status : 'tbr';
-    const rawGenres = Array.isArray(item.genres) ? item.genres : [];
-    const genres = rawGenres.filter(g => typeof g === 'string' && ALLOWED_GENRES.has(g)).slice(0, 6);
+    const genres = normalizeGenresList(item.genres, 6);
     const ratingNum = Number(item.rating);
     const rating = Number.isInteger(ratingNum) && ratingNum >= 0 && ratingNum <= 5 ? ratingNum : 0;
     const note = typeof item.note === 'string' ? item.note.trim().slice(0, 140) : '';
@@ -251,6 +279,7 @@ function publicUser(user) {
     email: user.email,
     avatarId: ALLOWED_AVATARS.has(user.avatarId) ? user.avatarId : 'default',
     yearlyGoal: normalizeYearlyGoal(user.yearlyGoal),
+    customGenres: normalizeCustomGenres(user.customGenres),
   };
 }
 
@@ -306,6 +335,7 @@ app.post('/api/auth/register', checkRateLimit, async (req, res) => {
 
     const avatarId = ALLOWED_AVATARS.has(req.body?.avatarId) ? req.body.avatarId : 'default';
     const yearlyGoal = normalizeYearlyGoal(req.body?.yearlyGoal);
+    const customGenres = normalizeCustomGenres(req.body?.customGenres);
     const passwordHash = await hashPassword(password);
     const user = {
       id: crypto.randomUUID(),
@@ -313,6 +343,7 @@ app.post('/api/auth/register', checkRateLimit, async (req, res) => {
       email,
       avatarId,
       yearlyGoal,
+      customGenres,
       passwordHash,
       createdAt: new Date().toISOString(),
     };
@@ -401,6 +432,13 @@ app.patch('/api/auth/profile', requireAuth, (req, res) => {
       return res.status(400).json({ error: 'Yearly goal must be between 1 and 365 books.' });
     }
     req.user.yearlyGoal = goalNum;
+  }
+
+  if (req.body?.customGenres !== undefined) {
+    if (!Array.isArray(req.body.customGenres)) {
+      return res.status(400).json({ error: 'Custom genres must be a list.' });
+    }
+    req.user.customGenres = normalizeCustomGenres(req.body.customGenres);
   }
 
   saveStore(store);

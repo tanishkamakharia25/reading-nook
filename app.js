@@ -1,14 +1,21 @@
 const STORAGE_KEY = 'myLibrary';
 const THEME_KEY = 'theme';
 const GUEST_PROFILE_KEY = 'nookGuestProfile';
+const CUSTOM_GENRES_KEY = 'nookCustomGenres';
+const MAX_CUSTOM_GENRES = 30;
+const CUSTOM_GENRE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9 &/\-'()]*$/;
+const CUSTOM_GENRE_SWATCHES = [
+    '#E6D5F5', '#D4ECE5', '#FBE0CF', '#D5E5FA', '#F7D7E4',
+    '#E5EBC8', '#F8E7BE', '#D6E9F0', '#ECD8E4', '#DFDDD2'
+];
 
 const CUTE_AVATARS = [
-    { id: 'sleepy-cat', label: 'Sleepy Cat', src: './src/assets/images/avatar_sleepy_cat_1795815007732.jpg' },
-    { id: 'tea-bunny', label: 'Tea Bunny', src: './src/assets/images/avatar_tea_bunny_1795815009126.jpg' },
-    { id: 'bookish-fox', label: 'Bookish Fox', src: './src/assets/images/avatar_bookish_fox_1795815007842.jpg' },
-    { id: 'froggy-reader', label: 'Froggy', src: './src/assets/images/avatar_froggy_reader_1795815008393.jpg' },
-    { id: 'cloud-bear', label: 'Cloud Bear', src: './src/assets/images/avatar_cloud_bear_1795815011327.jpg' },
-    { id: 'moon-owl', label: 'Moon Owl', src: './src/assets/images/avatar_moon_owl_1795815009934.jpg' }
+    { id: 'sleepy-cat', label: 'Sleepy Cat', src: './src/assets/images/avatar_cat_gouache_1796100361156.jpg' },
+    { id: 'tea-bunny', label: 'Tea Bunny', src: './src/assets/images/avatar_bunny_gouache_1796100361248.jpg' },
+    { id: 'bookish-fox', label: 'Bookish Fox', src: './src/assets/images/avatar_fox_gouache_1796100362879.jpg' },
+    { id: 'froggy-reader', label: 'Froggy', src: './src/assets/images/avatar_frog_gouache_1796100362045.jpg' },
+    { id: 'cloud-bear', label: 'Cloud Bear', src: './src/assets/images/avatar_bear_gouache_1796100363948.jpg' },
+    { id: 'moon-owl', label: 'Moon Owl', src: './src/assets/images/avatar_owl_gouache_1796100365103.jpg' }
 ];
 
 const FORMAT_META = {
@@ -258,6 +265,10 @@ let activeFormatFilter = 'all';
 let activeGenreFilter = null;
 let activeComposerGenreCat = 'all';
 let activeLegendGenreCat = 'all';
+let composerGenreDrawerOpen = false;
+let showAllLegendGenres = false;
+let activeEditGenreCat = 'all';
+let expandedGenreBookIds = new Set();
 let pendingConfirmAction = null;
 let toastTimer = null;
 
@@ -269,6 +280,7 @@ let authMode = 'login';
 let unsubscribeFirestoreBooks = null;
 let isMigratingLocalBooks = false;
 let guestProfile = loadGuestProfile();
+let customGenres = loadGuestCustomGenres();
 let selectedProfileAvatar = 'default';
 
 function getProgressMode(book) {
@@ -558,18 +570,334 @@ function handleComposerFormatChange() {
     if (releaseSelect) releaseSelect.value = getFormatMeta(format).defaultRelease;
 }
 
-function initGenrePicker() {
+function sanitizeCustomGenreLabel(raw) {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw.trim().replace(/\s+/g, ' ').slice(0, 32);
+    if (!cleaned || !CUSTOM_GENRE_REGEX.test(cleaned)) return '';
+    return cleaned;
+}
+
+function normalizeCustomGenresList(raw) {
+    if (!Array.isArray(raw)) return [];
+    const builtInLower = new Set(GENRE_CATALOG.map(g => g.name.toLowerCase()));
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+        const clean = sanitizeCustomGenreLabel(item);
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (builtInLower.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        out.push(clean);
+        if (out.length >= MAX_CUSTOM_GENRES) break;
+    }
+    return out;
+}
+
+function loadGuestCustomGenres() {
+    try {
+        const raw = localStorage.getItem(CUSTOM_GENRES_KEY);
+        if (!raw) return [];
+        return normalizeCustomGenresList(JSON.parse(raw));
+    } catch {
+        return [];
+    }
+}
+
+function saveGuestCustomGenres(list) {
+    try {
+        localStorage.setItem(CUSTOM_GENRES_KEY, JSON.stringify(normalizeCustomGenresList(list)));
+    } catch {
+        // Ignore storage quota issues
+    }
+}
+
+function getGenreColor(genreName) {
+    if (genreName && GENRE_COLORS[genreName]) {
+        return GENRE_COLORS[genreName];
+    }
+    const key = String(genreName || 'genre').toLowerCase();
+    let hash = 0;
+    for (let i = 0; i < key.length; i += 1) {
+        hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+    }
+    return CUSTOM_GENRE_SWATCHES[hash % CUSTOM_GENRE_SWATCHES.length];
+}
+
+function getAllGenreCatalog() {
+    const builtInLower = new Set(GENRE_CATALOG.map(g => g.name.toLowerCase()));
+    const seen = new Set(builtInLower);
+    const savedCustomLower = new Set(customGenres.map(name => name.toLowerCase()));
+    const entries = [...GENRE_CATALOG];
+
+    customGenres.forEach(name => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        entries.push({
+            name,
+            category: 'custom',
+            color: getGenreColor(name),
+            isCustom: true
+        });
+    });
+
+    library.forEach(book => {
+        (book.genres || []).forEach(name => {
+            const clean = sanitizeCustomGenreLabel(name);
+            if (!clean) return;
+            const key = clean.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            entries.push({
+                name: clean,
+                category: 'custom',
+                color: getGenreColor(clean),
+                isCustom: savedCustomLower.has(key)
+            });
+        });
+    });
+
+    return entries;
+}
+
+function updateCustomGenreTabVisibility() {
+    const hasCustom = getAllGenreCatalog().some(g => g.category === 'custom');
+    const composerTab = document.getElementById('composer-genre-tab-custom');
+    const editTab = document.getElementById('edit-genre-tab-custom');
+    const legendTab = document.getElementById('legend-genre-tab-custom');
+
+    if (composerTab) composerTab.classList.toggle('hidden', !hasCustom);
+    if (editTab) editTab.classList.toggle('hidden', !hasCustom);
+    if (legendTab) legendTab.classList.toggle('hidden', !hasCustom);
+
+    if (!hasCustom) {
+        if (activeComposerGenreCat === 'custom') selectComposerGenreCategory('all');
+        if (activeEditGenreCat === 'custom') selectEditGenreCategory('all');
+        if (activeLegendGenreCat === 'custom') selectLegendGenreCategory('all');
+    }
+}
+
+async function persistCustomGenres(nextList) {
+    const normalized = normalizeCustomGenresList(nextList);
+    customGenres = normalized;
+
+    if (authProvider === 'google' && currentUser && window.ReadingNookFirebase?.updateCustomGenres) {
+        try {
+            const saved = await window.ReadingNookFirebase.updateCustomGenres(currentUser.id, normalized);
+            customGenres = normalizeCustomGenresList(saved);
+            currentUser = { ...currentUser, customGenres };
+        } catch (err) {
+            showToast(formatSyncError(err));
+        }
+        return customGenres;
+    }
+
+    if (authProvider === 'email' && authToken) {
+        try {
+            const res = await fetch('/api/auth/profile', {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${authToken}`
+                },
+                body: JSON.stringify({ customGenres: normalized })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.user) {
+                customGenres = normalizeCustomGenresList(data.user.customGenres);
+                currentUser = data.user;
+            } else if (!res.ok) {
+                showToast(data.error || 'Could not save custom genres.');
+            }
+        } catch {
+            showToast('Could not reach server to save custom genres.');
+        }
+        return customGenres;
+    }
+
+    saveGuestCustomGenres(normalized);
+    return customGenres;
+}
+
+function renderComposerGenreOptions(selectedSet = null) {
     const checkboxList = document.getElementById('checkbox-list');
-    checkboxList.innerHTML = GENRE_CATALOG
-        .map(g => `
-            <label class="genre-option" data-genre-cat="${g.category}" style="--genre-tint: ${g.color}">
-                <input type="checkbox" name="genre" value="${escapeHtml(g.name)}" onchange="handleGenreCheckboxChange(this)">
-                <span class="genre-swatch-dot" style="background: ${g.color}" aria-hidden="true"></span>
-                <span>${escapeHtml(g.name)}</span>
-            </label>
-        `)
+    if (!checkboxList) return;
+    const selected = selectedSet || new Set(
+        Array.from(document.querySelectorAll('input[name="genre"]:checked')).map(el => el.value)
+    );
+    const catalog = getAllGenreCatalog();
+    checkboxList.innerHTML = catalog
+        .map(g => {
+            const checked = selected.has(g.name);
+            const safeArg = escapeHtml(g.name).replace(/'/g, "\\'");
+            const deleteBtn = g.isCustom
+                ? `<button type="button" class="genre-option-delete" onclick="deleteCustomGenre('${safeArg}', event)" aria-label="Delete custom genre ${escapeHtml(g.name)}" title="Remove custom genre">×</button>`
+                : '';
+            return `
+                <label class="genre-option ${checked ? 'is-selected' : ''} ${g.isCustom ? 'genre-option-custom' : ''}" data-genre-cat="${g.category}" data-genre-name="${escapeHtml(g.name.toLowerCase())}" style="--genre-tint: ${g.color}">
+                    <input type="checkbox" name="genre" value="${escapeHtml(g.name)}" ${checked ? 'checked' : ''} onchange="handleGenreCheckboxChange(this)">
+                    <span class="genre-swatch-dot" style="background: ${g.color}" aria-hidden="true"></span>
+                    <span>${escapeHtml(g.name)}</span>
+                    ${deleteBtn}
+                </label>
+            `;
+        })
         .join('');
+    updateCustomGenreTabVisibility();
     applyComposerGenreCategory();
+    updateGenreSelectedCount();
+}
+
+function renderEditGenreOptions(selectedSet = null) {
+    const listEl = document.getElementById('edit-checkbox-list');
+    if (!listEl) return;
+    const selected = selectedSet || new Set(
+        Array.from(document.querySelectorAll('input[name="edit-genre"]:checked')).map(el => el.value)
+    );
+    const catalog = getAllGenreCatalog();
+    listEl.innerHTML = catalog
+        .map(g => {
+            const checked = selected.has(g.name);
+            const safeArg = escapeHtml(g.name).replace(/'/g, "\\'");
+            const deleteBtn = g.isCustom
+                ? `<button type="button" class="genre-option-delete" onclick="deleteCustomGenre('${safeArg}', event)" aria-label="Delete custom genre ${escapeHtml(g.name)}" title="Remove custom genre">×</button>`
+                : '';
+            return `
+                <label class="genre-option ${checked ? 'is-selected' : ''} ${g.isCustom ? 'genre-option-custom' : ''}" data-edit-genre-cat="${g.category}" data-edit-genre-name="${escapeHtml(g.name.toLowerCase())}" style="--genre-tint: ${g.color}">
+                    <input type="checkbox" name="edit-genre" value="${escapeHtml(g.name)}" ${checked ? 'checked' : ''} onchange="handleEditGenreCheckboxChange(this)">
+                    <span class="genre-swatch-dot" style="background: ${g.color}" aria-hidden="true"></span>
+                    <span>${escapeHtml(g.name)}</span>
+                    ${deleteBtn}
+                </label>
+            `;
+        })
+        .join('');
+    updateCustomGenreTabVisibility();
+    applyEditGenreCategory();
+    updateEditGenreCount();
+}
+
+function refreshAllGenrePickers() {
+    renderComposerGenreOptions();
+    if (editingBookId !== null) {
+        renderEditGenreOptions();
+    }
+    renderGenreLegend();
+}
+
+function handleCustomGenreKeydown(event, source) {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        handleAddCustomGenre(source);
+    }
+}
+
+async function handleAddCustomGenre(source) {
+    const inputId = source === 'edit' ? 'edit-custom-genre-input' : 'composer-custom-genre-input';
+    const inputEl = document.getElementById(inputId);
+    if (!inputEl) return;
+
+    const cleanName = sanitizeCustomGenreLabel(inputEl.value);
+    if (!cleanName) {
+        showToast('Enter 1–32 letters or numbers (e.g. Dark Academia, Cozy Mystery).');
+        inputEl.focus();
+        return;
+    }
+
+    const catalog = getAllGenreCatalog();
+    const existing = catalog.find(g => g.name.toLowerCase() === cleanName.toLowerCase());
+    const composerSelected = new Set(Array.from(document.querySelectorAll('input[name="genre"]:checked')).map(el => el.value));
+    const editSelected = new Set(Array.from(document.querySelectorAll('input[name="edit-genre"]:checked')).map(el => el.value));
+
+    if (existing) {
+        const targetName = existing.name;
+        if (source === 'edit') {
+            if (!editSelected.has(targetName) && editSelected.size < 6) {
+                editSelected.add(targetName);
+                renderEditGenreOptions(editSelected);
+            }
+        } else {
+            if (!composerSelected.has(targetName) && composerSelected.size < 6) {
+                composerSelected.add(targetName);
+                renderComposerGenreOptions(composerSelected);
+            }
+        }
+        inputEl.value = '';
+        showToast(`"${targetName}" is already available — selected it for you.`);
+        return;
+    }
+
+    if (customGenres.length >= MAX_CUSTOM_GENRES) {
+        showToast(`You can save up to ${MAX_CUSTOM_GENRES} custom genres.`);
+        return;
+    }
+
+    if (source === 'edit') {
+        if (editSelected.size < 6) editSelected.add(cleanName);
+    } else {
+        if (composerSelected.size < 6) composerSelected.add(cleanName);
+    }
+
+    inputEl.value = '';
+    await persistCustomGenres([...customGenres, cleanName]);
+
+    renderComposerGenreOptions(composerSelected);
+    if (editingBookId !== null) {
+        renderEditGenreOptions(editSelected);
+    }
+    renderGenreLegend();
+    showToast(`Added "${cleanName}" to your genres.`);
+}
+
+async function deleteCustomGenre(genreName, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const targetLower = String(genreName || '').toLowerCase();
+    if (!targetLower) return;
+
+    const composerSelected = new Set(
+        Array.from(document.querySelectorAll('input[name="genre"]:checked'))
+            .map(el => el.value)
+            .filter(v => v.toLowerCase() !== targetLower)
+    );
+    const editSelected = new Set(
+        Array.from(document.querySelectorAll('input[name="edit-genre"]:checked'))
+            .map(el => el.value)
+            .filter(v => v.toLowerCase() !== targetLower)
+    );
+
+    const nextList = customGenres.filter(name => name.toLowerCase() !== targetLower);
+    await persistCustomGenres(nextList);
+
+    if (activeGenreFilter && activeGenreFilter.toLowerCase() === targetLower) {
+        const stillUsed = library.some(b => (b.genres || []).some(g => g.toLowerCase() === targetLower));
+        if (!stillUsed) activeGenreFilter = null;
+    }
+
+    renderComposerGenreOptions(composerSelected);
+    if (editingBookId !== null) {
+        renderEditGenreOptions(editSelected);
+    }
+    renderGenreLegend();
+    showToast(`Removed "${genreName}" from your custom genres.`);
+}
+
+function initGenrePicker() {
+    renderComposerGenreOptions(new Set());
+}
+
+function toggleComposerGenrePicker(forceState) {
+    const drawer = document.getElementById('composer-genre-drawer');
+    const toggleBtn = document.getElementById('composer-genre-toggle');
+    if (!drawer || !toggleBtn) return;
+    composerGenreDrawerOpen = typeof forceState === 'boolean' ? forceState : !composerGenreDrawerOpen;
+    drawer.classList.toggle('hidden', !composerGenreDrawerOpen);
+    toggleBtn.classList.toggle('is-open', composerGenreDrawerOpen);
+    toggleBtn.setAttribute('aria-expanded', String(composerGenreDrawerOpen));
 }
 
 function selectComposerGenreCategory(cat) {
@@ -583,10 +911,23 @@ function selectComposerGenreCategory(cat) {
 }
 
 function applyComposerGenreCategory() {
+    const query = (document.getElementById('composer-genre-search')?.value || '').trim().toLowerCase();
     document.querySelectorAll('#checkbox-list .genre-option').forEach(label => {
-        const show = activeComposerGenreCat === 'all' || label.dataset.genreCat === activeComposerGenreCat;
-        label.classList.toggle('hidden', !show);
+        const matchesCat = activeComposerGenreCat === 'all' || label.dataset.genreCat === activeComposerGenreCat;
+        const matchesQuery = !query || (label.dataset.genreName || '').includes(query);
+        label.classList.toggle('hidden', !(matchesCat && matchesQuery));
     });
+}
+
+function removeComposerGenre(genreName) {
+    const inputs = document.querySelectorAll('input[name="genre"]');
+    inputs.forEach(input => {
+        if (input.value === genreName && input.checked) {
+            input.checked = false;
+            input.closest('.genre-option')?.classList.remove('is-selected');
+        }
+    });
+    updateGenreSelectedCount();
 }
 
 function handleGenreCheckboxChange(input) {
@@ -601,9 +942,48 @@ function handleGenreCheckboxChange(input) {
 }
 
 function updateGenreSelectedCount() {
-    const count = document.querySelectorAll('input[name="genre"]:checked').length;
+    const selected = Array.from(document.querySelectorAll('input[name="genre"]:checked')).map(el => el.value);
+    const count = selected.length;
     const label = document.getElementById('genre-selected-count');
-    label.textContent = count ? `${count} / 6 selected` : 'Optional · up to 6';
+    if (label) {
+        label.textContent = count ? `${count} / 6 selected` : 'Optional · up to 6';
+    }
+    const toggleLabel = document.getElementById('composer-genre-toggle-label');
+    if (toggleLabel) {
+        toggleLabel.textContent = count === 0
+            ? 'Choose genres'
+            : (count === 1 ? '1 genre selected' : `${count} genres selected`);
+    }
+    const summaryEl = document.getElementById('composer-selected-genres');
+    if (summaryEl) {
+        summaryEl.classList.toggle('hidden', count === 0);
+        summaryEl.innerHTML = selected
+            .map(name => {
+                const swatch = getGenreColor(name);
+                const safeArg = escapeHtml(name).replace(/'/g, "\\'");
+                return `
+                    <span class="selected-genre-item">
+                        <span class="genre-swatch-dot" style="background: ${swatch}" aria-hidden="true"></span>
+                        <span>${escapeHtml(name)}</span>
+                        <button type="button" class="selected-genre-remove" onclick="removeComposerGenre('${safeArg}')" aria-label="Remove ${escapeHtml(name)}">×</button>
+                    </span>
+                `;
+            })
+            .join('');
+    }
+}
+
+function toggleShowAllLegendGenres() {
+    showAllLegendGenres = !showAllLegendGenres;
+    if (!showAllLegendGenres) {
+        activeLegendGenreCat = 'all';
+        document.querySelectorAll('[data-legend-cat]').forEach(btn => {
+            const isActive = btn.dataset.legendCat === 'all';
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-selected', String(isActive));
+        });
+    }
+    renderGenreLegend();
 }
 
 function selectLegendGenreCategory(cat) {
@@ -619,6 +999,8 @@ function selectLegendGenreCategory(cat) {
 function renderGenreLegend() {
     const legend = document.getElementById('legend');
     const clearBtn = document.getElementById('clear-genre-btn');
+    const toggleAllBtn = document.getElementById('toggle-all-genres-btn');
+    const tabsEl = document.getElementById('legend-genre-tabs');
     const counts = {};
 
     library.forEach(book => {
@@ -627,11 +1009,30 @@ function renderGenreLegend() {
         });
     });
 
-    clearBtn.classList.toggle('hidden', !activeGenreFilter);
+    const catalog = getAllGenreCatalog();
+    updateCustomGenreTabVisibility();
 
-    const visibleGenres = GENRE_CATALOG.filter(g =>
-        activeLegendGenreCat === 'all' || g.category === activeLegendGenreCat
-    );
+    clearBtn.classList.toggle('hidden', !activeGenreFilter);
+    if (tabsEl) tabsEl.classList.toggle('hidden', !showAllLegendGenres);
+    if (toggleAllBtn) {
+        toggleAllBtn.textContent = showAllLegendGenres ? 'In my shelf' : `Browse all ${catalog.length}`;
+    }
+
+    let visibleGenres;
+    if (showAllLegendGenres) {
+        visibleGenres = catalog.filter(g =>
+            activeLegendGenreCat === 'all' || g.category === activeLegendGenreCat
+        );
+    } else {
+        visibleGenres = catalog
+            .filter(g => (counts[g.name] || 0) > 0 || activeGenreFilter === g.name)
+            .sort((a, b) => (counts[b.name] || 0) - (counts[a.name] || 0) || a.name.localeCompare(b.name));
+    }
+
+    if (!visibleGenres.length) {
+        legend.innerHTML = `<p class="legend-empty-hint">Genres from your shelves will appear here as you add books.</p>`;
+        return;
+    }
 
     legend.innerHTML = visibleGenres
         .map(g => {
@@ -639,7 +1040,7 @@ function renderGenreLegend() {
             const isActive = activeGenreFilter === g.name;
             const safeGenreArg = escapeHtml(g.name).replace(/'/g, "\\'");
             return `
-                <button type="button" class="legend-item ${isActive ? 'active' : ''}" onclick="toggleGenreFilter('${safeGenreArg}')">
+                <button type="button" class="legend-item ${isActive ? 'active' : ''} ${count === 0 ? 'is-zero' : ''}" onclick="toggleGenreFilter('${safeGenreArg}')">
                     <span class="legend-name-wrap">
                         <span class="genre-swatch-dot" style="background: ${g.color}" aria-hidden="true"></span>
                         <span class="legend-name">${escapeHtml(g.name)}</span>
@@ -649,6 +1050,15 @@ function renderGenreLegend() {
             `;
         })
         .join('');
+}
+
+function toggleBookCardGenres(bookId) {
+    if (expandedGenreBookIds.has(bookId)) {
+        expandedGenreBookIds.delete(bookId);
+    } else {
+        expandedGenreBookIds.add(bookId);
+    }
+    updateUI({ persist: false });
 }
 
 function toggleGenreFilter(genre) {
@@ -1169,6 +1579,10 @@ async function addBook() {
         cb.checked = false;
         cb.closest('.genre-option').classList.remove('is-selected');
     });
+    const genreSearch = document.getElementById('composer-genre-search');
+    if (genreSearch) genreSearch.value = '';
+    selectComposerGenreCategory('all');
+    toggleComposerGenrePicker(false);
     updateGenreSelectedCount();
 
     addBtn.disabled = false;
@@ -1630,20 +2044,12 @@ function openEditModal(bookId) {
     updateEditProgressVisibility();
 
     const bookGenres = new Set(Array.isArray(book.genres) ? book.genres : []);
-    const listEl = document.getElementById('edit-checkbox-list');
-    listEl.innerHTML = GENRE_CATALOG
-        .map(g => {
-            const checked = bookGenres.has(g.name);
-            return `
-                <label class="genre-option ${checked ? 'is-selected' : ''}" style="--genre-tint: ${g.color}">
-                    <input type="checkbox" name="edit-genre" value="${escapeHtml(g.name)}" ${checked ? 'checked' : ''} onchange="handleEditGenreCheckboxChange(this)">
-                    <span class="genre-swatch-dot" style="background: ${g.color}" aria-hidden="true"></span>
-                    <span>${escapeHtml(g.name)}</span>
-                </label>
-            `;
-        })
-        .join('');
-    updateEditGenreCount();
+    const editGenreSearch = document.getElementById('edit-genre-search');
+    if (editGenreSearch) editGenreSearch.value = '';
+    const editCustomGenreInput = document.getElementById('edit-custom-genre-input');
+    if (editCustomGenreInput) editCustomGenreInput.value = '';
+    renderEditGenreOptions(bookGenres);
+    selectEditGenreCategory('all');
 
     const bookTropes = new Set(Array.isArray(book.tropes) ? book.tropes : []);
     const tropeListEl = document.getElementById('edit-trope-list');
@@ -1670,6 +2076,25 @@ function closeEditModal() {
     document.getElementById('edit-overlay').classList.remove('is-open');
     resetEditMilestones();
     editingBookId = null;
+}
+
+function selectEditGenreCategory(cat) {
+    activeEditGenreCat = cat;
+    document.querySelectorAll('#edit-genre-tabs .genre-cat-btn').forEach(btn => {
+        const isActive = btn.dataset.editGenreCat === cat;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', String(isActive));
+    });
+    applyEditGenreCategory();
+}
+
+function applyEditGenreCategory() {
+    const query = (document.getElementById('edit-genre-search')?.value || '').trim().toLowerCase();
+    document.querySelectorAll('#edit-checkbox-list .genre-option').forEach(label => {
+        const matchesCat = activeEditGenreCat === 'all' || label.dataset.editGenreCat === activeEditGenreCat;
+        const matchesQuery = !query || (label.dataset.editGenreName || '').includes(query);
+        label.classList.toggle('hidden', !(matchesCat && matchesQuery));
+    });
 }
 
 function updateEditProgressVisibility() {
@@ -2576,7 +3001,7 @@ function renderTbrJarPickCard(book, shuffling = false) {
     if (!resultEl || !book) return;
     const format = getBookFormat(book);
     const primaryGenre = (book.genres && book.genres[0]) || 'Fantasy';
-    const mainColor = GENRE_COLORS[primaryGenre] || '#EAE1E6';
+    const mainColor = getGenreColor(primaryGenre);
     const safeCover = sanitizeSafeUrl(book.cover);
     const initial = escapeHtml((book.title || '?').charAt(0).toUpperCase());
     const thumbHtml = safeCover
@@ -3079,15 +3504,18 @@ function initFirebaseAuthListener() {
                 stopFirestoreSync();
                 authProvider = null;
                 currentUser = null;
+                customGenres = loadGuestCustomGenres();
                 updateAuthUI();
                 library = loadLibrary();
+                refreshAllGenrePickers();
                 updateUI();
             }
             return;
         }
 
-        // Capture any guest books before switching to Firestore library
+        // Capture any guest books and custom genres before switching to Firestore library
         const guestBooks = authProvider === null ? loadLibrary() : [];
+        const guestCustomGenres = authProvider === null ? loadGuestCustomGenres() : [];
 
         authToken = null;
         authProvider = 'google';
@@ -3097,21 +3525,35 @@ function initFirebaseAuthListener() {
             email: fbUser.email || '',
             photoURL: fbUser.photoURL || '',
             avatarId: 'default',
-            yearlyGoal: DEFAULT_YEARLY_GOAL
+            yearlyGoal: DEFAULT_YEARLY_GOAL,
+            customGenres: []
         };
         updateAuthUI();
 
         try {
             const savedProfile = await window.ReadingNookFirebase.ensureUserProfile(fbUser);
             if (savedProfile) {
+                let resolvedCustomGenres = normalizeCustomGenresList(savedProfile.customGenres);
+                if (resolvedCustomGenres.length === 0 && guestCustomGenres.length > 0 && window.ReadingNookFirebase.updateCustomGenres) {
+                    try {
+                        resolvedCustomGenres = normalizeCustomGenresList(
+                            await window.ReadingNookFirebase.updateCustomGenres(fbUser.uid, guestCustomGenres)
+                        );
+                    } catch {
+                        // Non-fatal custom genre migration fallback
+                    }
+                }
+                customGenres = resolvedCustomGenres;
                 currentUser = {
                     ...currentUser,
                     name: savedProfile.displayName || currentUser.name,
                     photoURL: savedProfile.photoURL ?? currentUser.photoURL,
                     avatarId: savedProfile.avatarId || 'default',
-                    yearlyGoal: normalizeYearlyGoal(savedProfile.yearlyGoal)
+                    yearlyGoal: normalizeYearlyGoal(savedProfile.yearlyGoal),
+                    customGenres
                 };
                 updateAuthUI();
+                refreshAllGenrePickers();
                 updateUI();
             }
         } catch (err) {
@@ -3241,8 +3683,10 @@ function clearClientSession() {
     authToken = null;
     authProvider = null;
     currentUser = null;
+    customGenres = loadGuestCustomGenres();
     updateAuthUI();
     library = loadLibrary();
+    refreshAllGenrePickers();
     updateUI();
 }
 
@@ -3257,7 +3701,7 @@ async function handleAuthSubmit(event) {
 
     const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
     const payload = authMode === 'register'
-        ? { name, email, password, avatarId: guestProfile.avatarId, yearlyGoal: guestProfile.yearlyGoal, initialBooks: library }
+        ? { name, email, password, avatarId: guestProfile.avatarId, yearlyGoal: guestProfile.yearlyGoal, customGenres, initialBooks: library }
         : { email, password };
 
     submitBtn.disabled = true;
@@ -3280,10 +3724,12 @@ async function handleAuthSubmit(event) {
         authProvider = 'email';
         authToken = data.token;
         currentUser = data.user;
+        customGenres = normalizeCustomGenresList(data.user?.customGenres);
         library = Array.isArray(data.books) ? data.books : [];
 
         closeAuthModal();
         updateAuthUI();
+        refreshAllGenrePickers();
         updateUI();
         showToast(authMode === 'register'
             ? `Welcome to your reading nook, ${currentUser.name}.`
@@ -3500,14 +3946,25 @@ function renderBookCard(book) {
     const format = getBookFormat(book);
     const formatMeta = getFormatMeta(format);
     const formatDisplay = format === 'novel' && book.isSeries ? 'Novel Series' : formatMeta.label;
-    const primaryGenre = (book.genres && book.genres[0]) || 'Fantasy';
-    const mainColor = GENRE_COLORS[primaryGenre] || '#EAE1E6';
-    const genreText = (book.genres || ['Fantasy'])
-        .map(g => {
-            const swatch = GENRE_COLORS[g] || '#EAE1E6';
-            return `<span><span class="genre-inline-swatch" style="background: ${swatch}" aria-hidden="true"></span>${escapeHtml(g)}</span>`;
-        })
-        .join('<span class="meta-sep" aria-hidden="true">·</span>');
+    const allGenres = Array.isArray(book.genres) && book.genres.length ? book.genres : ['Fantasy'];
+    const primaryGenre = allGenres[0];
+    const mainColor = getGenreColor(primaryGenre);
+    const isGenresExpanded = expandedGenreBookIds.has(book.id);
+    const visibleGenres = isGenresExpanded ? allGenres : allGenres.slice(0, 2);
+    const hiddenGenreCount = allGenres.length - visibleGenres.length;
+    const genreNamesText = visibleGenres.map(g => escapeHtml(g)).join('<span class="meta-sep" aria-hidden="true">·</span>');
+    const genreToggleHtml = hiddenGenreCount > 0
+        ? `<button type="button" class="genre-more-btn" onclick="toggleBookCardGenres(${book.id})">+${hiddenGenreCount} more</button>`
+        : (isGenresExpanded && allGenres.length > 2
+            ? `<button type="button" class="genre-more-btn" onclick="toggleBookCardGenres(${book.id})">Show less</button>`
+            : '');
+    const genresLineHtml = `
+        <div class="book-genres-line">
+            <span class="genre-inline-swatch" style="background: ${mainColor}" aria-hidden="true"></span>
+            <span class="book-genres-text">${genreNamesText}</span>
+            ${genreToggleHtml}
+        </div>
+    `;
 
     const releaseHtml = format !== 'novel' && book.releaseStatus === 'ongoing'
         ? `<span class="meta-sep" aria-hidden="true">·</span><span class="book-release-state">Ongoing</span>`
@@ -3562,10 +4019,9 @@ function renderBookCard(book) {
                     <span class="meta-sep" aria-hidden="true">·</span>
                     <span class="book-author">${escapeHtml(book.author || 'Unknown Author')}</span>
                     ${releaseHtml}
-                    <span class="meta-sep" aria-hidden="true">·</span>
-                    ${genreText}
                     ${ratingHtml}
                 </div>
+                ${genresLineHtml}
                 ${progressHtml}
                 ${extraDatesHtml}
                 ${tropesHtml}
@@ -4212,7 +4668,7 @@ async function shareShelf() {
     ].join(';');
 
     const rowsHtml = readBooks.slice(0, 6).map(book => {
-        const tint = GENRE_COLORS[(book.genres && book.genres[0]) || 'Fiction'] || '#FAD2DF';
+        const tint = getGenreColor((book.genres && book.genres[0]) || 'Fiction');
         const initial = escapeHtml((book.title || '?').charAt(0).toUpperCase());
         return `
             <div style="display:flex; align-items:center; gap:14px; padding:12px 14px; background:#FFFFFF; border:1px solid #EAE1E6; border-radius:12px; margin-bottom:10px;">
@@ -4458,7 +4914,7 @@ function renderReadingModeBookList() {
     listEl.innerHTML = filtered.map(book => {
         const format = getBookFormat(book);
         const primaryGenre = (book.genres && book.genres[0]) || 'Fantasy';
-        const tint = GENRE_COLORS[primaryGenre] || '#EAE1E6';
+        const tint = getGenreColor(primaryGenre);
         const safeCover = sanitizeSafeUrl(book.cover);
         const initial = escapeHtml((book.title || '?').trim().charAt(0).toUpperCase());
         const thumbHtml = safeCover
@@ -5207,7 +5663,7 @@ function renderReadingModeBook() {
     const format = getBookFormat(book);
     const formatMeta = getFormatMeta(format);
     const primaryGenre = (book.genres && book.genres[0]) || 'Fantasy';
-    const mainColor = GENRE_COLORS[primaryGenre] || '#EAE1E6';
+    const mainColor = getGenreColor(primaryGenre);
     const safeCover = sanitizeSafeUrl(book.cover);
     const initial = escapeHtml((book.title || '?').trim().charAt(0).toUpperCase());
 

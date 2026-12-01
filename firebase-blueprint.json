@@ -32,6 +32,10 @@
           "type": "integer",
           "description": "Personal yearly reading goal target (1 to 365 books)."
         },
+        "customGenres": {
+          "type": "array",
+          "description": "Optional list of up to 30 user-created custom genre labels (each 1 to 32 characters)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -109,7 +113,7 @@
         },
         "genres": {
           "type": "array",
-          "description": "1 to 6 allowed genre labels across novels, manhwa, manhua, and manga."
+          "description": "1 to 6 built-in or user-created genre labels (each 1 to 32 characters)."
         },
         "tropes": {
           "type": "array",
