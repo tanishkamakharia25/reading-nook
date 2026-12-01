@@ -4074,6 +4074,39 @@ body.dark-mode .book-release-state.is-hiatus {
     opacity: 0.34;
 }
 
+.auth-redirect-fallback {
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px dashed var(--border);
+    background: transparent;
+    color: var(--ink-secondary);
+    font-size: 0.78rem;
+    line-height: 1.4;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 140ms var(--ease), color 140ms var(--ease), background 140ms var(--ease);
+}
+
+.auth-redirect-fallback:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--ink);
+    background: var(--canvas);
+}
+
+.auth-redirect-fallback span {
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.auth-redirect-fallback:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .auth-inapp-hint {
     margin-top: 10px;
     padding: 10px 12px;

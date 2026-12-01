@@ -3431,9 +3431,11 @@ function stopFirestoreSync() {
 
 let firebaseAuthSubscribed = false;
 let firebaseLoadPromise = null;
+let authLifecycleHooksBound = false;
+let authRestoreInProgress = false;
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js')
+    return import('./firebase-browser.js?v=20261130f')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -3573,6 +3575,89 @@ async function activateSignedInGoogleUser(fbUser) {
     );
 }
 
+function revealMobileAuthHelp() {
+    const redirectBtn = document.getElementById('google-redirect-btn');
+    if (redirectBtn) redirectBtn.classList.remove('hidden');
+    const inAppHint = document.getElementById('auth-inapp-hint');
+    if (inAppHint && (isMobileBrowser() || isLikelyInAppBrowser())) {
+        inAppHint.classList.remove('hidden');
+    }
+}
+
+async function restorePersistedFirebaseSession(isResumeCheck = false) {
+    if (authRestoreInProgress) return;
+    const fb = window.ReadingNookFirebase;
+    if (!fb || typeof fb.restoreAndValidateAuthSession !== 'function') return;
+
+    authRestoreInProgress = true;
+    try {
+        const result = await fb.restoreAndValidateAuthSession();
+        if (!result) return;
+
+        if (result.status === 'authenticated' && result.user) {
+            const wasSignedOut = authProvider !== 'google' || currentUser?.id !== result.user.uid;
+            await activateSignedInGoogleUser(result.user);
+            if (wasSignedOut) {
+                closeAuthModal();
+                if (result.source === 'redirect') {
+                    showToast(`Signed in as ${result.user.displayName || result.user.email || 'Reader'}.`);
+                }
+            }
+            return;
+        }
+
+        if (isResumeCheck) return;
+
+        if (result.status === 'redirect-incomplete' || result.status === 'redirect-error') {
+            openAuthModal('login');
+            revealMobileAuthHelp();
+            const code = result.redirectError?.code || '';
+            if (code === 'auth/unauthorized-domain') {
+                showAuthError('This domain is not authorized for Google Sign-In in Firebase Authentication.');
+            } else {
+                showAuthError(
+                    'Your phone browser cleared the cross-domain Google redirect session before returning here. '
+                    + 'Open this site directly in Chrome or Safari (not inside WhatsApp/Snapchat), allow popups, and tap Continue with Google.'
+                );
+            }
+        } else if (result.status === 'expired') {
+            showToast('Your previous Google session expired — please sign in again.');
+        } else if (result.status === 'session-needs-refresh') {
+            showToast('Tap Sign In to refresh your Google session on this browser.');
+        }
+    } catch {
+        // Non-fatal: subscribeAuth remains active
+    } finally {
+        authRestoreInProgress = false;
+    }
+}
+
+function bindAuthLifecycleRecoveryHooks() {
+    if (authLifecycleHooksBound) return;
+    authLifecycleHooksBound = true;
+
+    const checkOnResume = () => {
+        if (document.visibilityState === 'hidden') return;
+        if (authProvider === 'google' && currentUser?.id) return;
+        const fb = window.ReadingNookFirebase;
+        if (!fb) return;
+        if (fb.auth?.currentUser) {
+            activateSignedInGoogleUser(fb.auth.currentUser).then(() => {
+                closeAuthModal();
+            }).catch(() => {});
+            return;
+        }
+        restorePersistedFirebaseSession(true);
+    };
+
+    document.addEventListener('visibilitychange', checkOnResume);
+    window.addEventListener('pageshow', event => {
+        if (event.persisted || (authProvider !== 'google' && isMobileBrowser())) {
+            checkOnResume();
+        }
+    });
+}
+
 function initFirebaseAuthListener() {
     if (firebaseAuthSubscribed) return;
     if (!window.ReadingNookFirebase || typeof window.ReadingNookFirebase.subscribeAuth !== 'function') {
@@ -3582,6 +3667,8 @@ function initFirebaseAuthListener() {
         return;
     }
     firebaseAuthSubscribed = true;
+    bindAuthLifecycleRecoveryHooks();
+
     window.ReadingNookFirebase.subscribeAuth(async fbUser => {
         if (!fbUser) {
             if (authProvider === 'google') {
@@ -3598,6 +3685,9 @@ function initFirebaseAuthListener() {
         }
         await activateSignedInGoogleUser(fbUser);
     });
+
+    // Validate persisted IndexedDB / localStorage tokens and capture any returning OAuth redirect
+    restorePersistedFirebaseSession(false);
 }
 
 async function handleGoogleLogin() {
@@ -3639,22 +3729,43 @@ async function handleGoogleLogin() {
     } catch (err) {
         const code = err?.code || '';
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+            // On mobile Chrome, the popup tab can close milliseconds before auth.currentUser settles
+            await new Promise(resolve => setTimeout(resolve, 450));
+            const settledUser = window.ReadingNookFirebase?.auth?.currentUser || null;
+            if (settledUser) {
+                initFirebaseAuthListener();
+                await activateSignedInGoogleUser(settledUser);
+                closeAuthModal();
+                showToast(`Signed in as ${settledUser.displayName || settledUser.email || 'Reader'}.`);
+                return;
+            }
             if (isLikelyInAppBrowser()) {
-                showAuthError('In-app browsers often block Google Sign-In popups. Tap the menu (⋮) and choose Open in Chrome or Safari.');
+                revealMobileAuthHelp();
+                showAuthError('In-app browsers block Google Sign-In popups. Tap the menu (⋮) and choose Open in Chrome or Safari.');
+            } else if (isMobileBrowser()) {
+                revealMobileAuthHelp();
+                showAuthError(
+                    'Google Sign-In closed before sending your session back to this tab. '
+                    + 'If you opened this link inside another app (like WhatsApp or Snapchat), tap ⋮ -> Open in Chrome. '
+                    + 'In Chrome, make sure pop-ups and third-party cookies are allowed for this site, or try full-page sign-in below.'
+                );
             } else {
                 clearAuthError();
             }
         } else if (code === 'auth/popup-blocked') {
+            revealMobileAuthHelp();
             showAuthError(isLikelyInAppBrowser()
-                ? 'Popup was blocked inside this in-app browser. Open this link in Chrome or Safari to sign in with Google.'
-                : 'Popup was blocked by your browser. Please allow popups for this site and tap Continue with Google again.');
+                ? 'Popup was blocked inside this in-app browser. Tap ⋮ -> Open in Chrome or Safari to sign in with Google.'
+                : 'Popup was blocked by your browser. Allow pop-ups for this site or tap "Try full-page sign-in" below.');
         } else if (code === 'auth/unauthorized-domain') {
             showAuthError('This app URL is not yet authorized for Google Sign-In in Firebase Authentication.');
         } else if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') {
-            showAuthError('This browser blocks storage or popups for Google Sign-In. Please open the page in Chrome or Safari (outside Private/Incognito mode).');
+            revealMobileAuthHelp();
+            showAuthError('This browser blocks storage or popups for Google Sign-In. Open the page in Chrome or Safari (outside Private/Incognito mode).');
         } else if (code === 'auth/network-request-failed') {
             showAuthError('Network error while contacting Google Sign-In. Please check your connection and try again.');
         } else {
+            if (isMobileBrowser()) revealMobileAuthHelp();
             const detail = code ? ` (${code})` : '';
             showAuthError(err?.message && !code
                 ? err.message
@@ -3666,6 +3777,36 @@ async function handleGoogleLogin() {
     }
 }
 
+async function handleGoogleRedirectLogin() {
+    clearAuthError();
+    const redirectBtn = document.getElementById('google-redirect-btn');
+    const googleBtn = document.getElementById('google-login-btn');
+    if (redirectBtn) redirectBtn.disabled = true;
+    if (googleBtn) googleBtn.disabled = true;
+
+    try {
+        const fb = window.ReadingNookFirebase && typeof window.ReadingNookFirebase.signInWithGoogleRedirect === 'function'
+            ? window.ReadingNookFirebase
+            : await ensureFirebaseClientLoaded();
+
+        if (!fb || typeof fb.signInWithGoogleRedirect !== 'function') {
+            showAuthError('Full-page Google Sign-In is unavailable right now. Please refresh and try again.');
+            return;
+        }
+        if (fb.initError) {
+            showAuthError(`Google Sign-In could not initialize: ${fb.initError}`);
+            return;
+        }
+        await fb.signInWithGoogleRedirect();
+    } catch (err) {
+        const code = err?.code || '';
+        const detail = code ? ` (${code})` : '';
+        showAuthError(`Could not start full-page Google Sign-In${detail}. Please try opening directly in Chrome or Safari.`);
+        if (redirectBtn) redirectBtn.disabled = false;
+        if (googleBtn) googleBtn.disabled = false;
+    }
+}
+
 function openAuthModal(mode = 'login') {
     switchAuthMode(mode);
     document.getElementById('auth-form').reset();
@@ -3673,6 +3814,11 @@ function openAuthModal(mode = 'login') {
     const inAppHint = document.getElementById('auth-inapp-hint');
     if (inAppHint) {
         inAppHint.classList.toggle('hidden', !isLikelyInAppBrowser());
+    }
+    const redirectBtn = document.getElementById('google-redirect-btn');
+    if (redirectBtn) {
+        redirectBtn.disabled = false;
+        redirectBtn.classList.toggle('hidden', !isMobileBrowser());
     }
     document.getElementById('auth-overlay').classList.add('is-open');
     const focusTarget = mode === 'register'

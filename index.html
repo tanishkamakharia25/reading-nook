@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./style.css?v=20261130e">
-    <link rel="modulepreload" href="./firebase-browser.js">
-    <link rel="modulepreload" href="./firebase-core.js">
+    <link rel="stylesheet" href="./style.css?v=20261130f">
+    <link rel="modulepreload" href="./firebase-browser.js?v=20261130f">
+    <link rel="modulepreload" href="./firebase-core.js?v=20261130f">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -478,8 +478,12 @@
                 <span>Continue with Google</span>
             </button>
 
+            <button type="button" id="google-redirect-btn" class="auth-redirect-fallback hidden" onclick="handleGoogleRedirectLogin()">
+                Having trouble with the Google popup on mobile? <span>Try full-page sign-in</span>
+            </button>
+
             <div id="auth-inapp-hint" class="auth-inapp-hint hidden" role="note">
-                Opened inside an app? For Google Sign-In on mobile, tap the menu (⋮) and choose <strong>Open in Chrome</strong> or <strong>Safari</strong>.
+                Opened inside an app (like WhatsApp or Snapchat)? Tap the menu (⋮) and choose <strong>Open in Chrome</strong> or <strong>Safari</strong> for Google Sign-In.
             </div>
 
             <div class="auth-divider" aria-hidden="true"><span>or continue with email</span></div>
@@ -1304,8 +1308,8 @@
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="./public/firebase-client.js?v=20261130e"></script>
-    <script src="./public/format-chart.js?v=20261130e"></script>
-    <script src="./app.js?v=20261130e"></script>
+    <script src="./public/firebase-client.js?v=20261130f"></script>
+    <script src="./public/format-chart.js?v=20261130f"></script>
+    <script src="./app.js?v=20261130f"></script>
 </body>
 </html>

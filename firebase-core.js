@@ -71,13 +71,17 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     getAuth,
     initializeAuth,
     browserLocalPersistence,
+    indexedDBLocalPersistence,
     browserSessionPersistence,
     inMemoryPersistence,
     browserPopupRedirectResolver,
     GoogleAuthProvider,
     signInWithPopup,
+    signInWithRedirect,
+    getRedirectResult,
     signOut,
     onAuthStateChanged,
+    onIdTokenChanged,
   } = firebaseAuth;
   const {
     getFirestore,
@@ -110,6 +114,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
         popupRedirectResolver: browserPopupRedirectResolver,
         persistence: [
           browserLocalPersistence,
+          indexedDBLocalPersistence,
           browserSessionPersistence,
           inMemoryPersistence,
         ],
@@ -120,6 +125,419 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   } catch (err) {
     initError = err instanceof Error ? err.message : String(err);
     console.error('Firebase initialization failed:', err);
+  }
+
+  /* ============================================================================
+     Dual Auth Persistence Layer (IndexedDB primary + localStorage mirror)
+     Stores Firebase Auth session metadata & ID tokens and validates them
+     against Firebase Auth upon app load / mobile OAuth redirect return.
+     ============================================================================ */
+  const AUTH_IDB_NAME = 'ReadingNookAuthPersistence';
+  const AUTH_IDB_VERSION = 1;
+  const AUTH_IDB_STORE = 'auth_state';
+  const AUTH_SESSION_RECORD_KEY = `rn_fb_session_${firebaseConfig?.projectId || 'default'}`;
+  const AUTH_REDIRECT_RECORD_KEY = `rn_fb_oauth_pending_${firebaseConfig?.projectId || 'default'}`;
+  const AUTH_PENDING_TTL_MS = 5 * 60 * 1000;
+
+  let authIdbPromise = null;
+
+  function openAuthPersistenceDb() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (authIdbPromise) return authIdbPromise;
+
+    authIdbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(AUTH_IDB_NAME, AUTH_IDB_VERSION);
+        req.onupgradeneeded = () => {
+          const database = req.result;
+          if (!database.objectStoreNames.contains(AUTH_IDB_STORE)) {
+            database.createObjectStore(AUTH_IDB_STORE);
+          }
+        };
+        req.onsuccess = () => {
+          const database = req.result;
+          database.onclose = () => {
+            authIdbPromise = null;
+          };
+          database.onversionchange = () => {
+            database.close();
+            authIdbPromise = null;
+          };
+          resolve(database);
+        };
+        req.onerror = () => {
+          authIdbPromise = null;
+          resolve(null);
+        };
+        req.onblocked = () => {
+          authIdbPromise = null;
+          resolve(null);
+        };
+      } catch {
+        authIdbPromise = null;
+        resolve(null);
+      }
+    });
+    return authIdbPromise;
+  }
+
+  function writeLocalMirror(key, value) {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      if (value === null || value === undefined) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify(value));
+      }
+    } catch {
+      // Ignore storage quota or private-mode restrictions
+    }
+  }
+
+  function readLocalMirror(key) {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writePersistedRecord(key, value) {
+    writeLocalMirror(key, value);
+    const database = await openAuthPersistenceDb();
+    if (!database) return;
+    await new Promise(resolve => {
+      try {
+        const tx = database.transaction(AUTH_IDB_STORE, 'readwrite');
+        tx.objectStore(AUTH_IDB_STORE).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        authIdbPromise = null;
+        resolve();
+      }
+    });
+  }
+
+  async function readPersistedRecord(key) {
+    const database = await openAuthPersistenceDb();
+    if (database) {
+      const fromIdb = await new Promise(resolve => {
+        try {
+          const tx = database.transaction(AUTH_IDB_STORE, 'readonly');
+          const req = tx.objectStore(AUTH_IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result && typeof req.result === 'object' ? req.result : null);
+          req.onerror = () => resolve(null);
+        } catch {
+          authIdbPromise = null;
+          resolve(null);
+        }
+      });
+      if (fromIdb) {
+        writeLocalMirror(key, fromIdb);
+        return fromIdb;
+      }
+    }
+    const fromLocal = readLocalMirror(key);
+    if (fromLocal && database) {
+      writePersistedRecord(key, fromLocal).catch(() => {});
+    }
+    return fromLocal;
+  }
+
+  async function deletePersistedRecord(key) {
+    writeLocalMirror(key, null);
+    const database = await openAuthPersistenceDb();
+    if (!database) return;
+    await new Promise(resolve => {
+      try {
+        const tx = database.transaction(AUTH_IDB_STORE, 'readwrite');
+        tx.objectStore(AUTH_IDB_STORE).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        authIdbPromise = null;
+        resolve();
+      }
+    });
+  }
+
+  function markPendingOAuthFlowSync(method) {
+    const marker = {
+      method: method === 'redirect' ? 'redirect' : 'popup',
+      startedAt: Date.now(),
+      origin: typeof window !== 'undefined' ? window.location.origin : '',
+    };
+    writeLocalMirror(AUTH_REDIRECT_RECORD_KEY, marker);
+    writePersistedRecord(AUTH_REDIRECT_RECORD_KEY, marker).catch(() => {});
+    return marker;
+  }
+
+  async function readPendingOAuthFlow() {
+    const record = await readPersistedRecord(AUTH_REDIRECT_RECORD_KEY);
+    if (!record || typeof record.startedAt !== 'number') return null;
+    if (Date.now() - record.startedAt > AUTH_PENDING_TTL_MS) {
+      await deletePersistedRecord(AUTH_REDIRECT_RECORD_KEY);
+      return null;
+    }
+    return record;
+  }
+
+  async function clearPendingOAuthFlow() {
+    await deletePersistedRecord(AUTH_REDIRECT_RECORD_KEY);
+  }
+
+  async function persistFirebaseUserSession(fbUser, forceRefresh = false) {
+    if (!fbUser?.uid) return null;
+    try {
+      const tokenResult = typeof fbUser.getIdTokenResult === 'function'
+        ? await fbUser.getIdTokenResult(forceRefresh)
+        : { token: await fbUser.getIdToken(forceRefresh), expirationTime: null };
+      const parsedExp = tokenResult?.expirationTime ? Date.parse(tokenResult.expirationTime) : NaN;
+      const expiresAt = Number.isFinite(parsedExp) ? parsedExp : Date.now() + 55 * 60 * 1000;
+      const record = {
+        uid: fbUser.uid,
+        email: fbUser.email || '',
+        displayName: fbUser.displayName || '',
+        photoURL: sanitizeHttpsOrEmpty(fbUser.photoURL || '', 500),
+        idToken: tokenResult?.token || '',
+        expiresAt,
+        providerId: 'google.com',
+        projectId: firebaseConfig?.projectId || '',
+        validatedAt: Date.now(),
+      };
+      await writePersistedRecord(AUTH_SESSION_RECORD_KEY, record);
+      return record;
+    } catch (err) {
+      const code = err?.code || '';
+      if (
+        code === 'auth/user-token-expired'
+        || code === 'auth/user-disabled'
+        || code === 'auth/invalid-user-token'
+        || code === 'auth/user-not-found'
+      ) {
+        await clearPersistedAuthSession();
+        throw err;
+      }
+      return null;
+    }
+  }
+
+  async function clearPersistedAuthSession() {
+    await Promise.all([
+      deletePersistedRecord(AUTH_SESSION_RECORD_KEY),
+      deletePersistedRecord(AUTH_REDIRECT_RECORD_KEY),
+    ]);
+  }
+
+  function getPersistedAuthHint() {
+    const local = readLocalMirror(AUTH_SESSION_RECORD_KEY);
+    if (!local || typeof local.uid !== 'string' || !local.uid) return null;
+    return {
+      uid: local.uid,
+      email: local.email || '',
+      displayName: local.displayName || '',
+      photoURL: local.photoURL || '',
+      expiresAt: Number(local.expiresAt) || 0,
+      validatedAt: Number(local.validatedAt) || 0,
+    };
+  }
+
+  async function validateStoredTokenWithFirebase(record) {
+    if (!record?.idToken || !firebaseConfig?.apiKey) {
+      return { valid: false, reason: 'missing-token' };
+    }
+    if (record.projectId && firebaseConfig.projectId && record.projectId !== firebaseConfig.projectId) {
+      return { valid: false, reason: 'project-mismatch' };
+    }
+    try {
+      const url = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: record.idToken }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const reason = errBody?.error?.message || `HTTP_${res.status}`;
+        return { valid: false, reason };
+      }
+      const data = await res.json();
+      const matched = Array.isArray(data?.users)
+        ? data.users.find(u => u && u.localId === record.uid)
+        : null;
+      if (!matched || matched.disabled) {
+        return { valid: false, reason: 'user-mismatch-or-disabled' };
+      }
+      return {
+        valid: true,
+        profile: {
+          uid: matched.localId,
+          email: matched.email || record.email || '',
+          displayName: matched.displayName || record.displayName || '',
+          photoURL: sanitizeHttpsOrEmpty(matched.photoUrl || record.photoURL || '', 500),
+        },
+      };
+    } catch {
+      return { valid: false, reason: 'network-error', transient: true };
+    }
+  }
+
+  function waitForFirebaseAuthHydration(timeoutMs = 1500) {
+    if (!auth) return Promise.resolve(null);
+    if (auth.currentUser) return Promise.resolve(auth.currentUser);
+    return new Promise(resolve => {
+      let settled = false;
+      let unsub = () => {};
+      const finish = user => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          unsub();
+        } catch {
+          // Ignore unsubscribe cleanup issues
+        }
+        resolve(user || auth.currentUser || null);
+      };
+      const timer = setTimeout(() => finish(auth.currentUser || null), timeoutMs);
+      unsub = onAuthStateChanged(auth, user => {
+        if (user) finish(user);
+      });
+    });
+  }
+
+  if (auth && typeof onIdTokenChanged === 'function') {
+    onIdTokenChanged(auth, fbUser => {
+      if (fbUser?.uid) {
+        persistFirebaseUserSession(fbUser, false).catch(() => {});
+      }
+    });
+  }
+
+  let restoreSessionInFlight = null;
+
+  async function restoreAndValidateAuthSession() {
+    if (!auth) {
+      return { status: 'uninitialized', user: null, error: initError };
+    }
+    if (restoreSessionInFlight) {
+      return restoreSessionInFlight;
+    }
+
+    restoreSessionInFlight = (async () => {
+      const pendingFlow = await readPendingOAuthFlow();
+      let redirectUser = null;
+      let redirectError = null;
+
+      if (typeof getRedirectResult === 'function') {
+        try {
+          const redirectResult = await getRedirectResult(auth, browserPopupRedirectResolver);
+          if (redirectResult?.user) {
+            redirectUser = redirectResult.user;
+          }
+        } catch (err) {
+          redirectError = err;
+        }
+      }
+
+      if (typeof auth.authStateReady === 'function') {
+        try {
+          await auth.authStateReady();
+        } catch {
+          // Proceed with currentUser / persisted token checks
+        }
+      }
+
+      const activeUser = redirectUser || auth.currentUser || null;
+      if (activeUser) {
+        try {
+          await persistFirebaseUserSession(activeUser, true);
+          await clearPendingOAuthFlow();
+          return {
+            status: 'authenticated',
+            user: activeUser,
+            source: redirectUser ? 'redirect' : 'firebase-sdk',
+            redirectError: null,
+          };
+        } catch (tokenErr) {
+          try {
+            await signOut(auth);
+          } catch {
+            // Best-effort cleanup
+          }
+          await clearPersistedAuthSession();
+          return {
+            status: 'expired',
+            user: null,
+            source: 'firebase-validation',
+            error: tokenErr,
+          };
+        }
+      }
+
+      // No live Firebase SDK user yet: inspect IndexedDB / localStorage token and validate against Firebase
+      const persisted = await readPersistedRecord(AUTH_SESSION_RECORD_KEY);
+      if (persisted?.idToken) {
+        const validation = await validateStoredTokenWithFirebase(persisted);
+        if (validation.valid) {
+          // Token is genuinely valid in Firebase — wait briefly for SDK auth hydration on slow mobile browsers
+          const hydratedUser = await waitForFirebaseAuthHydration(1500);
+          if (hydratedUser) {
+            await persistFirebaseUserSession(hydratedUser, true).catch(() => {});
+            await clearPendingOAuthFlow();
+            return {
+              status: 'authenticated',
+              user: hydratedUser,
+              source: 'persisted-token-hydrated',
+              redirectError: null,
+            };
+          }
+          return {
+            status: 'session-needs-refresh',
+            user: null,
+            cachedProfile: validation.profile,
+            source: 'persisted-token-validated',
+            redirectError,
+          };
+        }
+
+        if (!validation.transient) {
+          await deletePersistedRecord(AUTH_SESSION_RECORD_KEY);
+        }
+      }
+
+      if (pendingFlow) {
+        await clearPendingOAuthFlow();
+        if (pendingFlow.method === 'redirect') {
+          return {
+            status: 'redirect-incomplete',
+            user: null,
+            source: 'redirect',
+            redirectError,
+          };
+        }
+      }
+
+      return {
+        status: redirectError ? 'redirect-error' : 'signed-out',
+        user: null,
+        source: 'none',
+        redirectError,
+      };
+    })();
+
+    try {
+      return await restoreSessionInFlight;
+    } finally {
+      restoreSessionInFlight = null;
+    }
   }
 
   function handleFirestoreError(error, operationType, path) {
@@ -410,11 +828,25 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     if (!auth) {
       throw new Error(initError || 'Firebase Auth is not initialized.');
     }
-    const result = await signInWithPopup(auth, googleProvider);
+    markPendingOAuthFlowSync('popup');
+    const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+    if (result?.user) {
+      await persistFirebaseUserSession(result.user, false).catch(() => {});
+    }
+    await clearPendingOAuthFlow();
     return result.user;
   }
 
+  async function signInWithGoogleRedirect() {
+    if (!auth) {
+      throw new Error(initError || 'Firebase Auth is not initialized.');
+    }
+    markPendingOAuthFlowSync('redirect');
+    await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
+  }
+
   async function signOutGoogle() {
+    await clearPersistedAuthSession();
     if (!auth) return;
     await signOut(auth);
   }
@@ -992,7 +1424,11 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     updateYearlyGoal,
     updateCustomGenres,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signOutGoogle,
+    restoreAndValidateAuthSession,
+    getPersistedAuthHint,
+    clearPersistedAuthSession,
     subscribeAuth,
     subscribeUserBooks,
     createBook,
