@@ -91,6 +91,10 @@
           "description": "Publication release state for serialized titles or completed works.",
           "enum": ["completed", "ongoing", "hiatus"]
         },
+        "updateDays": {
+          "type": "array",
+          "description": "Optional list of up to 7 weekly release day codes (mon, tue, wed, thu, fri, sat, sun) for ongoing serialized titles."
+        },
         "progressCurrent": {
           "type": "integer",
           "description": "Current chapter or series part, 0 to 99999."
@@ -374,6 +378,86 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "QuoteEntry": {
+      "title": "QuoteEntry",
+      "description": "A favorite book or manhwa quote saved in a member's Quote Vault for browsing and exporting aesthetic quote cards.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique quote identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the quote owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "integer",
+          "description": "Optional linked numeric book identifier from the user's library (0 if standalone)."
+        },
+        "bookTitle": {
+          "type": "string",
+          "description": "Title of the book, manhwa, or story the quote comes from.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "bookAuthor": {
+          "type": "string",
+          "description": "Optional author or creator name.",
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "description": "The saved passage or quote text.",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "speaker": {
+          "type": "string",
+          "description": "Optional character or speaker attribution.",
+          "maxLength": 80
+        },
+        "marker": {
+          "type": "string",
+          "description": "Optional chapter, page, or arc location marker.",
+          "maxLength": 48
+        },
+        "cardStyle": {
+          "type": "string",
+          "description": "Preferred visual theme for rendering and exporting the quote card.",
+          "enum": ["linen", "parchment", "botanical", "candlelight", "midnight", "rose"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the quote was saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the quote was last edited."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "bookId",
+        "bookTitle",
+        "bookAuthor",
+        "text",
+        "speaker",
+        "marker",
+        "cardStyle",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -406,6 +490,12 @@
         "$ref": "#/entities/MilestoneEntry"
       },
       "description": "Private reading achievements and milestones recorded under a specific book."
+    },
+    "/users/{userId}/quotes/{quoteId}": {
+      "schema": {
+        "$ref": "#/entities/QuoteEntry"
+      },
+      "description": "Private favorite quotes and highlights saved by userId for browsing and quote card export."
     }
   }
 }

@@ -21,6 +21,8 @@ const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 const ALLOWED_STATUSES = new Set(['tbr', 'reading', 'read', 'dnf']);
 const ALLOWED_FORMATS = new Set(['novel', 'webnovel', 'light-novel', 'manhwa', 'manhua', 'manga']);
 const ALLOWED_RELEASE_STATUSES = new Set(['completed', 'ongoing', 'hiatus']);
+const ALLOWED_UPDATE_DAYS = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+const ALLOWED_QUOTE_CARD_STYLES = new Set(['linen', 'parchment', 'botanical', 'candlelight', 'midnight', 'rose']);
 const ALLOWED_AVATARS = new Set([
   'default', 'sleepy-cat', 'tea-bunny', 'bookish-fox',
   'froggy-reader', 'cloud-bear', 'moon-owl',
@@ -98,7 +100,7 @@ function ensureDataDir() {
 function loadStore() {
   ensureDataDir();
   if (!fs.existsSync(STORE_PATH)) {
-    return { users: [], libraries: {} };
+    return { users: [], libraries: {}, quotes: {} };
   }
   try {
     const raw = fs.readFileSync(STORE_PATH, 'utf-8');
@@ -106,9 +108,10 @@ function loadStore() {
     return {
       users: Array.isArray(parsed.users) ? parsed.users : [],
       libraries: parsed.libraries && typeof parsed.libraries === 'object' ? parsed.libraries : {},
+      quotes: parsed.quotes && typeof parsed.quotes === 'object' ? parsed.quotes : {},
     };
   } catch {
-    return { users: [], libraries: {} };
+    return { users: [], libraries: {}, quotes: {} };
   }
 }
 
@@ -226,12 +229,24 @@ function sanitizeBooks(input) {
     const releaseStatus = ALLOWED_RELEASE_STATUSES.has(item.releaseStatus)
       ? item.releaseStatus
       : (format === 'novel' ? 'completed' : 'ongoing');
+    const updateDaysOrder = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const rawUpdateDays = Array.isArray(item.updateDays) ? item.updateDays : [];
+    const pickedDays = new Set(
+      rawUpdateDays
+        .map(d => (typeof d === 'string' ? d.trim().toLowerCase() : ''))
+        .filter(d => ALLOWED_UPDATE_DAYS.has(d))
+    );
+    const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
+      ? updateDaysOrder.filter(d => pickedDays.has(d))
+      : [];
     const progressCurrent = normalizeProgressInt(item.progressCurrent);
     const progressTotal = normalizeProgressInt(item.progressTotal);
     const status = ALLOWED_STATUSES.has(item.status) ? item.status : 'tbr';
     const genres = normalizeGenresList(item.genres, 6);
     const ratingNum = Number(item.rating);
-    const rating = Number.isInteger(ratingNum) && ratingNum >= 0 && ratingNum <= 5 ? ratingNum : 0;
+    const rating = Number.isFinite(ratingNum) && ratingNum >= 0 && ratingNum <= 5
+      ? Math.round(ratingNum * 2) / 2
+      : 0;
     const note = typeof item.note === 'string' ? item.note.trim().slice(0, 140) : '';
     const idNum = Number(item.id);
     const id = Number.isFinite(idNum) && idNum > 0 ? Math.floor(idNum) : Date.now() + cleaned.length;
@@ -252,6 +267,7 @@ function sanitizeBooks(input) {
       format,
       isSeries,
       releaseStatus,
+      updateDays,
       progressCurrent,
       progressTotal,
       cover,
@@ -261,6 +277,46 @@ function sanitizeBooks(input) {
       rating,
       note,
       ...(finishedAt ? { finishedAt } : {}),
+    });
+  }
+  return cleaned;
+}
+
+function sanitizeQuotes(input) {
+  if (!Array.isArray(input)) return null;
+  const cleaned = [];
+  const seen = new Set();
+  for (const item of input.slice(0, 300)) {
+    if (!item || typeof item !== 'object') continue;
+    const text = typeof item.text === 'string' ? item.text.trim().slice(0, 800) : '';
+    if (!text) continue;
+    const rawId = typeof item.id === 'string' ? item.id.trim().slice(0, 64) : '';
+    const id = /^[a-zA-Z0-9_\-]+$/.test(rawId) && !seen.has(rawId)
+      ? rawId
+      : `q_${Date.now()}_${cleaned.length}`;
+    seen.add(id);
+    const bookIdNum = Math.floor(Number(item.bookId) || 0);
+    const bookId = Number.isInteger(bookIdNum) && bookIdNum >= 0 ? bookIdNum : 0;
+    const bookTitle = typeof item.bookTitle === 'string' && item.bookTitle.trim()
+      ? item.bookTitle.trim().slice(0, 180)
+      : 'Untitled';
+    const bookAuthor = typeof item.bookAuthor === 'string' ? item.bookAuthor.trim().slice(0, 120) : '';
+    const speaker = typeof item.speaker === 'string' ? item.speaker.trim().slice(0, 80) : '';
+    const marker = typeof item.marker === 'string' ? item.marker.trim().slice(0, 48) : '';
+    const cardStyle = ALLOWED_QUOTE_CARD_STYLES.has(item.cardStyle) ? item.cardStyle : 'linen';
+    const createdAtNum = Number(item.createdAt);
+    const createdAt = Number.isFinite(createdAtNum) && createdAtNum > 0 ? Math.floor(createdAtNum) : Date.now();
+    cleaned.push({
+      id,
+      bookId,
+      bookTitle,
+      bookAuthor,
+      text,
+      speaker,
+      marker,
+      cardStyle,
+      createdAt,
+      updatedAt: Date.now(),
     });
   }
   return cleaned;
@@ -1333,6 +1389,24 @@ app.put('/api/books', requireAuth, (req, res) => {
   store.libraries[req.user.id] = sanitized;
   saveStore(store);
   return res.json({ books: sanitized });
+});
+
+app.get('/api/quotes', requireAuth, (req, res) => {
+  const quotes = Array.isArray(store.quotes?.[req.user.id]) ? store.quotes[req.user.id] : [];
+  return res.json({ quotes });
+});
+
+app.put('/api/quotes', requireAuth, (req, res) => {
+  const sanitized = sanitizeQuotes(req.body?.quotes);
+  if (sanitized === null) {
+    return res.status(400).json({ error: 'Invalid quotes payload.' });
+  }
+  if (!store.quotes || typeof store.quotes !== 'object') {
+    store.quotes = {};
+  }
+  store.quotes[req.user.id] = sanitized;
+  saveStore(store);
+  return res.json({ quotes: sanitized });
 });
 
 /* ==========================================================================

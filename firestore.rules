@@ -68,6 +68,19 @@ service cloud.firestore {
         && val in ['completed', 'ongoing', 'hiatus'];
     }
 
+    function isValidUpdateDaysList(listVal) {
+      return listVal is list
+        && listVal.size() <= 7
+        && listVal.hasOnly(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+    }
+
+    function isValidQuoteCardStyle(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 24
+        && val in ['linen', 'parchment', 'botanical', 'candlelight', 'midnight', 'rose'];
+    }
+
     function isValidProgressValue(val) {
       return val is int && val >= 0 && val <= 99999;
     }
@@ -155,7 +168,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'author', 'format', 'isSeries', 'releaseStatus',
-          'progressCurrent', 'progressTotal', 'cover', 'shopUrl',
+          'updateDays', 'progressCurrent', 'progressTotal', 'cover', 'shopUrl',
           'genres', 'tropes', 'status', 'rating', 'note',
           'startedDate', 'finishedDate', 'rereadCount', 'isPublic',
           'createdAt', 'updatedAt'
@@ -175,6 +188,7 @@ service cloud.firestore {
         && (!('format' in data) || isValidFormat(data.format))
         && (!('isSeries' in data) || data.isSeries is bool)
         && (!('releaseStatus' in data) || isValidReleaseStatus(data.releaseStatus))
+        && (!('updateDays' in data) || isValidUpdateDaysList(data.updateDays))
         && (!('progressCurrent' in data) || isValidProgressValue(data.progressCurrent))
         && (!('progressTotal' in data) || isValidProgressValue(data.progressTotal))
         && isValidHttpsOrEmpty(data.cover, 1000)
@@ -235,7 +249,7 @@ service cloud.firestore {
     function isBookProgressOrDetailsAction() {
       return isBookImmutablePreserved()
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'format', 'isSeries', 'releaseStatus',
+          'status', 'format', 'isSeries', 'releaseStatus', 'updateDays',
           'progressCurrent', 'progressTotal', 'genres', 'tropes',
           'shopUrl', 'startedDate', 'finishedDate', 'rereadCount',
           'isPublic', 'rating', 'note', 'updatedAt'
@@ -371,6 +385,56 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'achievedDate', 'note', 'updatedAt'
+        ]);
+    }
+
+    // =========================================================================
+    // Validation Blueprint: QuoteEntry
+    // =========================================================================
+    function isValidQuoteEntry(data, userId, quoteId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'bookId', 'bookTitle', 'bookAuthor',
+          'text', 'speaker', 'marker', 'cardStyle', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'bookId', 'bookTitle', 'bookAuthor',
+          'text', 'speaker', 'marker', 'cardStyle', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id.size() >= 1
+        && data.id.size() <= 64
+        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.id == quoteId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.bookId is int
+        && data.bookId >= 0
+        && data.bookTitle is string
+        && data.bookTitle.size() >= 1
+        && data.bookTitle.size() <= 180
+        && data.bookAuthor is string
+        && data.bookAuthor.size() <= 120
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 800
+        && data.speaker is string
+        && data.speaker.size() <= 80
+        && data.marker is string
+        && data.marker.size() <= 48
+        && isValidQuoteCardStyle(data.cardStyle)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isQuoteEditAction() {
+      return incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookId', 'bookTitle', 'bookAuthor', 'text', 'speaker', 'marker', 'cardStyle', 'updatedAt'
         ]);
     }
 
@@ -544,6 +608,39 @@ service cloud.firestore {
             && isVerifiedOwner(userId)
             && existing().ownerId == request.auth.uid;
         }
+      }
+
+      // =======================================================================
+      // Subcollection: /users/{userId}/quotes/{quoteId}
+      // =======================================================================
+      match /quotes/{quoteId} {
+        allow get: if isValidId(userId)
+          && isValidId(quoteId)
+          && isVerifiedOwner(userId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(quoteId)
+          && isValidQuoteEntry(incoming(), userId, quoteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(quoteId)
+          && isValidQuoteEntry(incoming(), userId, quoteId)
+          && isQuoteEditAction();
+
+        allow delete: if isValidId(userId)
+          && isValidId(quoteId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
       }
     }
   }

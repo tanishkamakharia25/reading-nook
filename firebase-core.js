@@ -19,10 +19,25 @@ const ALLOWED_TROPES = new Set([
 
 const ALLOWED_FORMATS = new Set(['novel', 'webnovel', 'light-novel', 'manhwa', 'manhua', 'manga']);
 const ALLOWED_RELEASE_STATUSES = new Set(['completed', 'ongoing', 'hiatus']);
+const ALLOWED_UPDATE_DAYS = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+const ALLOWED_QUOTE_CARD_STYLES = new Set(['linen', 'parchment', 'botanical', 'candlelight', 'midnight', 'rose']);
 const ALLOWED_STATUSES = new Set(['tbr', 'reading', 'read', 'dnf']);
 const ALLOWED_LORE_CATEGORIES = new Set(['character', 'faction', 'place', 'term']);
 const GENRE_LABEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9 &/\-'()]*$/;
 const MAX_CUSTOM_GENRES = 30;
+
+function normalizeUpdateDays(raw) {
+  if (!Array.isArray(raw)) return [];
+  const order = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const picked = new Set();
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const code = item.trim().toLowerCase();
+      if (ALLOWED_UPDATE_DAYS.has(code)) picked.add(code);
+    }
+  }
+  return order.filter(day => picked.has(day));
+}
 
 function sanitizeGenreLabel(raw) {
   if (typeof raw !== 'string') return '';
@@ -634,6 +649,9 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     const releaseStatus = ALLOWED_RELEASE_STATUSES.has(book.releaseStatus)
       ? book.releaseStatus
       : (format === 'novel' ? 'completed' : 'ongoing');
+    const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
+      ? normalizeUpdateDays(book.updateDays)
+      : [];
     const progressCurrent = normalizeProgressInt(book.progressCurrent);
     const progressTotal = normalizeProgressInt(book.progressTotal);
     const cover = sanitizeHttpsOrEmpty(book.cover, 1000);
@@ -660,6 +678,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       format,
       isSeries,
       releaseStatus,
+      updateDays,
       progressCurrent,
       progressTotal,
       cover,
@@ -878,6 +897,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
             format: inferredFormat,
             isSeries: Boolean(data.isSeries),
             releaseStatus: ALLOWED_RELEASE_STATUSES.has(data.releaseStatus) ? data.releaseStatus : 'completed',
+            updateDays: normalizeUpdateDays(data.updateDays),
             progressCurrent: normalizeProgressInt(data.progressCurrent),
             progressTotal: normalizeProgressInt(data.progressTotal),
             cover: data.cover || null,
@@ -1014,6 +1034,9 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
     if (updates.releaseStatus !== undefined) {
       payload.releaseStatus = ALLOWED_RELEASE_STATUSES.has(updates.releaseStatus) ? updates.releaseStatus : 'completed';
+    }
+    if (updates.updateDays !== undefined) {
+      payload.updateDays = normalizeUpdateDays(updates.updateDays);
     }
     if (updates.progressCurrent !== undefined) {
       payload.progressCurrent = normalizeProgressInt(updates.progressCurrent);
@@ -1414,6 +1437,151 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
+  /* ============================================================================
+     Quote Vault Subcollection (/users/{uid}/quotes/{quoteId})
+     ============================================================================ */
+  function normalizeQuoteForFirestore(quote, uid, forcedId = '') {
+    const rawId = forcedId || (typeof quote?.id === 'string' ? quote.id.trim() : '');
+    const safeId = /^[a-zA-Z0-9_\-]+$/.test(rawId) ? rawId.slice(0, 64) : generateEntryId('q');
+    const bookIdNum = Math.floor(Number(quote?.bookId) || 0);
+    const bookId = Number.isInteger(bookIdNum) && bookIdNum >= 0 ? bookIdNum : 0;
+    const bookTitle = String(quote?.bookTitle || '').trim().slice(0, 180) || 'Untitled';
+    const bookAuthor = String(quote?.bookAuthor || '').trim().slice(0, 120);
+    const text = String(quote?.text || '').trim().slice(0, 800);
+    const speaker = String(quote?.speaker || '').trim().slice(0, 80);
+    const marker = String(quote?.marker || '').trim().slice(0, 48);
+    const cardStyle = ALLOWED_QUOTE_CARD_STYLES.has(quote?.cardStyle) ? quote.cardStyle : 'linen';
+
+    return {
+      id: safeId,
+      ownerId: uid,
+      bookId,
+      bookTitle,
+      bookAuthor,
+      text,
+      speaker,
+      marker,
+      cardStyle,
+    };
+  }
+
+  function subscribeUserQuotes(uid, onQuotes, onError) {
+    const colPath = `users/${uid}/quotes`;
+    const q = query(collection(db, 'users', uid, 'quotes'), where('ownerId', '==', uid));
+    return onSnapshot(
+      q,
+      snapshot => {
+        const quotes = snapshot.docs.map(d => {
+          const data = d.data() || {};
+          const createdAt = typeof data.createdAt?.toMillis === 'function'
+            ? data.createdAt.toMillis()
+            : Date.now();
+          const updatedAt = typeof data.updatedAt?.toMillis === 'function'
+            ? data.updatedAt.toMillis()
+            : createdAt;
+          return {
+            id: typeof data.id === 'string' ? data.id : d.id,
+            bookId: Number.isInteger(Number(data.bookId)) && Number(data.bookId) >= 0 ? Number(data.bookId) : 0,
+            bookTitle: typeof data.bookTitle === 'string' ? data.bookTitle : 'Untitled',
+            bookAuthor: typeof data.bookAuthor === 'string' ? data.bookAuthor : '',
+            text: typeof data.text === 'string' ? data.text : '',
+            speaker: typeof data.speaker === 'string' ? data.speaker : '',
+            marker: typeof data.marker === 'string' ? data.marker : '',
+            cardStyle: ALLOWED_QUOTE_CARD_STYLES.has(data.cardStyle) ? data.cardStyle : 'linen',
+            createdAt,
+            updatedAt,
+          };
+        });
+        quotes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        onQuotes(quotes);
+      },
+      error => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, colPath);
+        } catch (wrapped) {
+          if (typeof onError === 'function') onError(wrapped);
+        }
+      }
+    );
+  }
+
+  async function createQuote(uid, quote) {
+    const normalized = normalizeQuoteForFirestore(quote, uid, generateEntryId('q'));
+    if (!normalized.text) {
+      throw new Error('Please enter a quote before saving.');
+    }
+    const quotePath = `users/${uid}/quotes/${normalized.id}`;
+    try {
+      await setDoc(doc(db, 'users', uid, 'quotes', normalized.id), {
+        ...normalized,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return normalized;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, quotePath);
+    }
+  }
+
+  async function createQuotesBatch(uid, quotes) {
+    if (!Array.isArray(quotes) || !quotes.length) return;
+    const colPath = `users/${uid}/quotes`;
+    try {
+      const batch = writeBatch(db);
+      let count = 0;
+      quotes.slice(0, 100).forEach(q => {
+        const normalized = normalizeQuoteForFirestore(q, uid);
+        if (!normalized.text) return;
+        batch.set(doc(db, 'users', uid, 'quotes', normalized.id), {
+          ...normalized,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        count += 1;
+      });
+      if (count > 0) {
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, colPath);
+    }
+  }
+
+  async function updateQuote(uid, quoteId, updates) {
+    const cleanId = String(quoteId || '').trim().slice(0, 64);
+    const quotePath = `users/${uid}/quotes/${cleanId}`;
+    const normalized = normalizeQuoteForFirestore(updates, uid, cleanId);
+    if (!cleanId || !normalized.text) {
+      throw new Error('Please enter a quote before saving.');
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid, 'quotes', cleanId), {
+        bookId: normalized.bookId,
+        bookTitle: normalized.bookTitle,
+        bookAuthor: normalized.bookAuthor,
+        text: normalized.text,
+        speaker: normalized.speaker,
+        marker: normalized.marker,
+        cardStyle: normalized.cardStyle,
+        updatedAt: serverTimestamp(),
+      });
+      return normalized;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, quotePath);
+    }
+  }
+
+  async function deleteQuote(uid, quoteId) {
+    const cleanId = String(quoteId || '').trim().slice(0, 64);
+    const quotePath = `users/${uid}/quotes/${cleanId}`;
+    if (!cleanId) return;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'quotes', cleanId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, quotePath);
+    }
+  }
+
   return {
     auth,
     db,
@@ -1451,5 +1619,10 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     createMilestoneEntry,
     updateMilestoneEntry,
     deleteMilestoneEntry,
+    subscribeUserQuotes,
+    createQuote,
+    createQuotesBatch,
+    updateQuote,
+    deleteQuote,
   };
 }

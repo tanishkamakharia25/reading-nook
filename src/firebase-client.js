@@ -52,4 +52,9 @@ export const {
   createMilestoneEntry,
   updateMilestoneEntry,
   deleteMilestoneEntry,
+  subscribeUserQuotes,
+  createQuote,
+  createQuotesBatch,
+  updateQuote,
+  deleteQuote,
 } = firebaseClientApi;

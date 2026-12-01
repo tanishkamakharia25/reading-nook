@@ -209,8 +209,45 @@ const JOURNAL_STORAGE_KEY = 'nookBookJournals';
 const LORE_STORAGE_KEY = 'nookBookLore';
 const MILESTONES_STORAGE_KEY = 'nookBookMilestones';
 const READ_VIEW_KEY = 'nookReadShelfView';
+const QUOTES_STORAGE_KEY = 'nookQuoteVaultV1';
+const CALENDAR_MODE_KEY = 'nookReleaseCalendarMode';
+
+const WEEKDAYS = [
+    { code: 'mon', short: 'Mon', full: 'Monday', jsDay: 1 },
+    { code: 'tue', short: 'Tue', full: 'Tuesday', jsDay: 2 },
+    { code: 'wed', short: 'Wed', full: 'Wednesday', jsDay: 3 },
+    { code: 'thu', short: 'Thu', full: 'Thursday', jsDay: 4 },
+    { code: 'fri', short: 'Fri', full: 'Friday', jsDay: 5 },
+    { code: 'sat', short: 'Sat', full: 'Saturday', jsDay: 6 },
+    { code: 'sun', short: 'Sun', full: 'Sunday', jsDay: 0 }
+];
+const WEEKDAY_ORDER = WEEKDAYS.map(d => d.code);
+
+const QUOTE_CARD_THEMES = {
+    linen: { bg: '#FAF7F5', ink: '#2C2636', border: '#E7DCE2', accent: '#B86B82', muted: '#72687E', rule: 'rgba(44, 38, 54, 0.12)' },
+    parchment: { bg: '#F5EFE4', ink: '#2E241C', border: '#E2D4BF', accent: '#9E5338', muted: '#766452', rule: 'rgba(46, 36, 28, 0.14)' },
+    botanical: { bg: '#EFF3EE', ink: '#1F2E25', border: '#D2DFD1', accent: '#4B755D', muted: '#586F60', rule: 'rgba(31, 46, 37, 0.14)' },
+    rose: { bg: '#F8EFF2', ink: '#32222B', border: '#E8D2DA', accent: '#9E4E68', muted: '#7A5F6C', rule: 'rgba(50, 34, 43, 0.13)' },
+    candlelight: { bg: '#1A1512', ink: '#F4ECE3', border: '#362B24', accent: '#DDA15E', muted: '#B6A494', rule: 'rgba(244, 236, 227, 0.14)' },
+    midnight: { bg: '#16131C', ink: '#F2ECF8', border: '#2E273B', accent: '#E4A3B6', muted: '#A99FB8', rule: 'rgba(242, 236, 248, 0.14)' }
+};
+
+const QUOTE_CARD_RATIOS = {
+    square: { width: 540, height: 540, padding: '48px 46px 38px' },
+    portrait: { width: 540, height: 675, padding: '54px 48px 42px' },
+    wide: { width: 720, height: 405, padding: '38px 50px 32px' }
+};
 
 let library = loadLibrary();
+let quotes = loadGuestQuotes();
+let unsubscribeFirestoreQuotes = null;
+let isMigratingLocalQuotes = false;
+let releaseScheduleView = 'today';
+let releaseCalendarMode = loadReleaseCalendarMode();
+let editingQuoteId = null;
+let activeQuoteStyle = 'linen';
+let activeQuoteRatio = 'square';
+let activeQuoteTab = 'studio';
 let currentBookId = null;
 let editingBookId = null;
 let journalBookId = null;
@@ -559,6 +596,48 @@ document.addEventListener('click', event => {
 /* ==========================================================================
    Genre Checkboxes, Format Controls & Filter Index
    ========================================================================== */
+function normalizeUpdateDays(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+        const code = String(item || '').trim().toLowerCase();
+        if (WEEKDAY_ORDER.includes(code) && !seen.has(code)) {
+            seen.add(code);
+            out.push(code);
+        }
+    }
+    return WEEKDAY_ORDER.filter(code => out.includes(code));
+}
+
+function syncWeekdayOptionState(input) {
+    if (!input) return;
+    const label = input.closest('.weekday-opt');
+    if (label) label.classList.toggle('is-selected', Boolean(input.checked));
+}
+
+function getCheckedUpdateDays(inputName) {
+    const checked = Array.from(document.querySelectorAll(`input[name="${inputName}"]:checked`))
+        .map(cb => cb.value);
+    return normalizeUpdateDays(checked);
+}
+
+function setCheckedUpdateDays(inputName, days) {
+    const normalized = new Set(normalizeUpdateDays(days));
+    document.querySelectorAll(`input[name="${inputName}"]`).forEach(cb => {
+        cb.checked = normalized.has(cb.value);
+        syncWeekdayOptionState(cb);
+    });
+}
+
+function handleComposerReleaseChange() {
+    const format = document.getElementById('book-format')?.value || 'novel';
+    const releaseStatus = document.getElementById('release-status')?.value || 'ongoing';
+    const updateDaysGroup = document.getElementById('composer-update-days-group');
+    const showDays = format !== 'novel' && releaseStatus === 'ongoing';
+    if (updateDaysGroup) updateDaysGroup.classList.toggle('hidden', !showDays);
+}
+
 function handleComposerFormatChange() {
     const format = document.getElementById('book-format')?.value || 'novel';
     const isNovel = format === 'novel';
@@ -568,6 +647,7 @@ function handleComposerFormatChange() {
     if (seriesGroup) seriesGroup.classList.toggle('hidden', !isNovel);
     if (releaseGroup) releaseGroup.classList.toggle('hidden', isNovel);
     if (releaseSelect) releaseSelect.value = getFormatMeta(format).defaultRelease;
+    handleComposerReleaseChange();
 }
 
 function sanitizeCustomGenreLabel(raw) {
@@ -1537,6 +1617,9 @@ async function addBook() {
     const releaseStatus = lookup.releaseStatus && format !== 'novel'
         ? lookup.releaseStatus
         : userRelease;
+    const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
+        ? getCheckedUpdateDays('composer-update-day')
+        : [];
     const shopUrl = customUrl || getDefaultBookLink(title, author, format);
 
     const defaultGenre = format === 'novel' ? 'Literary Fiction' : 'Fantasy';
@@ -1548,6 +1631,7 @@ async function addBook() {
         format,
         isSeries,
         releaseStatus,
+        updateDays,
         progressCurrent: 0,
         progressTotal,
         cover,
@@ -1575,6 +1659,7 @@ async function addBook() {
     authorInput.value = '';
     customUrlInput.value = '';
     if (seriesCheck) seriesCheck.checked = false;
+    setCheckedUpdateDays('composer-update-day', []);
     document.querySelectorAll('input[name="genre"]').forEach(cb => {
         cb.checked = false;
         cb.closest('.genre-option').classList.remove('is-selected');
@@ -2040,6 +2125,7 @@ function openEditModal(bookId) {
     document.getElementById('edit-finished-date').value = normalizeIsoDateInput(book.finishedDate);
     document.getElementById('edit-reread-count').value = book.rereadCount ? String(book.rereadCount) : '0';
     document.getElementById('edit-shop-url').value = book.shopUrl || '';
+    setCheckedUpdateDays('edit-update-day', book.updateDays);
 
     updateEditProgressVisibility();
 
@@ -2101,15 +2187,18 @@ function updateEditProgressVisibility() {
     const format = document.getElementById('edit-format')?.value || 'novel';
     const isNovel = format === 'novel';
     const isSeries = Boolean(document.getElementById('edit-is-series')?.checked);
+    const releaseStatus = document.getElementById('edit-release-status')?.value || 'ongoing';
 
     const releaseGroup = document.getElementById('edit-release-group');
     const seriesGroup = document.getElementById('edit-series-group');
+    const updateDaysGroup = document.getElementById('edit-update-days-group');
     const progressFields = document.getElementById('edit-progress-fields');
     const curLabel = document.getElementById('edit-progress-current-label');
     const totLabel = document.getElementById('edit-progress-total-label');
 
     if (releaseGroup) releaseGroup.classList.toggle('hidden', isNovel);
     if (seriesGroup) seriesGroup.classList.toggle('hidden', !isNovel);
+    if (updateDaysGroup) updateDaysGroup.classList.toggle('hidden', isNovel || releaseStatus !== 'ongoing');
 
     const showProgress = !isNovel || isSeries;
     if (progressFields) progressFields.classList.toggle('hidden', !showProgress);
@@ -2188,10 +2277,15 @@ async function handleEditBookSubmit(event) {
         .map(cb => cb.value)
         .slice(0, 6);
 
+    const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
+        ? getCheckedUpdateDays('edit-update-day')
+        : [];
+
     const updates = {
         format,
         isSeries,
         releaseStatus,
+        updateDays,
         progressCurrent,
         progressTotal,
         startedDate,
@@ -2303,6 +2397,13 @@ function openLoreFromEdit() {
     if (!targetId) return;
     closeEditModal();
     openJournalModal(targetId, 'lore');
+}
+
+function openQuotesFromEdit() {
+    const targetId = editingBookId;
+    if (!targetId) return;
+    closeEditModal();
+    openQuoteVault(targetId);
 }
 
 function switchNotebookTab(tab) {
@@ -3179,6 +3280,7 @@ function handleOverlayClick(event, type) {
     if (type === 'tbr-jar') closeTbrJarModal();
     if (type === 'cover') closeCoverPicker();
     if (type === 'progress') closeProgressPrompt();
+    if (type === 'quotes') closeQuoteVault();
 }
 
 document.addEventListener('keydown', event => {
@@ -3187,7 +3289,7 @@ document.addEventListener('keydown', event => {
 
     if (event.key === 'Escape') {
         closeThemeMenu();
-        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
+        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay'];
         const anyModalOpen = modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'));
         closeRatingModal();
         closeConfirmModal();
@@ -3199,6 +3301,7 @@ document.addEventListener('keydown', event => {
         closeTbrJarModal();
         closeCoverPicker();
         closeProgressPrompt();
+        closeQuoteVault();
         if (!anyModalOpen && bookDrawerOpen) {
             closeBookDrawer();
             return;
@@ -3214,7 +3317,7 @@ document.addEventListener('keydown', event => {
     }
 
     if (!readingModeOpen || isTyping) return;
-    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay'];
+    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay'];
     if (modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'))) return;
 
     if (event.code === 'Space' && !bookDrawerOpen && !soundDrawerOpen) {
@@ -3354,6 +3457,8 @@ function openProfileModal() {
     selectedProfileAvatar = profile.avatarId || 'default';
     const nameInput = document.getElementById('profile-display-name');
     nameInput.value = profile.name;
+    const calModeSelect = document.getElementById('profile-calendar-mode');
+    if (calModeSelect) calModeSelect.value = releaseCalendarMode;
     renderAvatarPickerGrid();
     updateProfilePreview();
     document.getElementById('profile-overlay').classList.add('is-open');
@@ -3368,10 +3473,15 @@ async function handleProfileSubmit(event) {
     event.preventDefault();
     const nameInput = document.getElementById('profile-display-name');
     const saveBtn = document.getElementById('profile-save-btn');
+    const calModeSelect = document.getElementById('profile-calendar-mode');
     const cleanName = nameInput.value.trim().slice(0, 80);
     if (!cleanName) {
         nameInput.focus();
         return;
+    }
+
+    if (calModeSelect) {
+        saveReleaseCalendarMode(calModeSelect.value);
     }
 
     saveBtn.disabled = true;
@@ -3409,6 +3519,7 @@ async function handleProfileSubmit(event) {
         }
 
         updateAuthUI();
+        renderReleaseSchedule();
         closeProfileModal();
         showToast('Profile updated.');
     } catch (err) {
@@ -3424,6 +3535,10 @@ function stopFirestoreSync() {
         unsubscribeFirestoreBooks();
         unsubscribeFirestoreBooks = null;
     }
+    if (typeof unsubscribeFirestoreQuotes === 'function') {
+        unsubscribeFirestoreQuotes();
+        unsubscribeFirestoreQuotes = null;
+    }
     stopBookJournalSubscription();
     stopBookLoreSubscription();
     stopBookMilestonesSubscription();
@@ -3435,7 +3550,7 @@ let authLifecycleHooksBound = false;
 let authRestoreInProgress = false;
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js?v=20261130f')
+    return import('./firebase-browser.js?v=20261130g')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -3498,9 +3613,10 @@ async function activateSignedInGoogleUser(fbUser) {
         return;
     }
 
-    // Capture any guest books and custom genres before switching to Firestore library
+    // Capture any guest books, custom genres, and saved quotes before switching to Firestore
     const guestBooks = authProvider === null ? loadLibrary() : [];
     const guestCustomGenres = authProvider === null ? loadGuestCustomGenres() : [];
+    const guestQuotes = authProvider === null ? loadGuestQuotes() : [];
 
     authToken = null;
     authProvider = 'google';
@@ -3573,6 +3689,38 @@ async function activateSignedInGoogleUser(fbUser) {
             showToast(formatSyncError(err));
         }
     );
+
+    if (typeof window.ReadingNookFirebase.subscribeUserQuotes === 'function') {
+        let checkedQuoteMigration = false;
+        unsubscribeFirestoreQuotes = window.ReadingNookFirebase.subscribeUserQuotes(
+            fbUser.uid,
+            async remoteQuotes => {
+                quotes = remoteQuotes;
+                updateQuoteVaultBadge();
+                if (document.getElementById('quotes-overlay')?.classList.contains('is-open')) {
+                    populateQuoteVaultFilterSelect();
+                    renderQuoteVaultList();
+                }
+
+                if (!checkedQuoteMigration && remoteQuotes.length === 0 && guestQuotes.length > 0 && !isMigratingLocalQuotes && typeof window.ReadingNookFirebase.createQuotesBatch === 'function') {
+                    checkedQuoteMigration = true;
+                    isMigratingLocalQuotes = true;
+                    try {
+                        await window.ReadingNookFirebase.createQuotesBatch(fbUser.uid, guestQuotes);
+                    } catch {
+                        // Non-fatal quote migration fallback
+                    } finally {
+                        isMigratingLocalQuotes = false;
+                    }
+                } else {
+                    checkedQuoteMigration = true;
+                }
+            },
+            () => {
+                // Keep UI resilient if quote subscription encounters transient error
+            }
+        );
+    }
 }
 
 function revealMobileAuthHelp() {
@@ -3878,9 +4026,11 @@ function clearClientSession() {
     authProvider = null;
     currentUser = null;
     customGenres = loadGuestCustomGenres();
+    quotes = loadGuestQuotes();
     updateAuthUI();
     library = loadLibrary();
     refreshAllGenrePickers();
+    updateQuoteVaultBadge();
     updateUI();
 }
 
@@ -3914,16 +4064,19 @@ async function handleAuthSubmit(event) {
             return;
         }
 
+        const guestQuotesBeforeLogin = authProvider === null ? loadGuestQuotes() : [];
         stopFirestoreSync();
         authProvider = 'email';
         authToken = data.token;
         currentUser = data.user;
         customGenres = normalizeCustomGenresList(data.user?.customGenres);
         library = Array.isArray(data.books) ? data.books : [];
+        await loadEmailQuotes(authMode === 'register' ? guestQuotesBeforeLogin : []);
 
         closeAuthModal();
         updateAuthUI();
         refreshAllGenrePickers();
+        updateQuoteVaultBadge();
         updateUI();
         showToast(authMode === 'register'
             ? `Welcome to your reading nook, ${currentUser.name}.`
@@ -4160,8 +4313,17 @@ function renderBookCard(book) {
         </div>
     `;
 
+    const updateDays = format !== 'novel' && book.releaseStatus === 'ongoing'
+        ? normalizeUpdateDays(book.updateDays)
+        : [];
+    const todayCode = getTodayWeekdayCode();
+    const updatesToday = updateDays.includes(todayCode);
+    const updateDaysHtml = updateDays.length
+        ? `<span class="meta-sep" aria-hidden="true">·</span><span class="book-update-day ${updatesToday ? 'is-today' : ''}">${updatesToday ? 'Updates today' : `Updates ${escapeHtml(formatUpdateDaysShort(updateDays))}`}</span>`
+        : '';
+
     const releaseHtml = format !== 'novel' && book.releaseStatus === 'ongoing'
-        ? `<span class="meta-sep" aria-hidden="true">·</span><span class="book-release-state">Ongoing</span>`
+        ? `<span class="meta-sep" aria-hidden="true">·</span><span class="book-release-state">Ongoing</span>${updateDaysHtml}`
         : format !== 'novel' && book.releaseStatus === 'hiatus'
             ? `<span class="meta-sep" aria-hidden="true">·</span><span class="book-release-state is-hiatus">Hiatus</span>`
             : '';
@@ -4408,7 +4570,12 @@ function updateUI({ persist = false } = {}) {
     }
 
     renderGenreLegend();
+    renderReleaseSchedule();
     renderFormatDistributionChart();
+
+    if (document.getElementById('quotes-overlay')?.classList.contains('is-open')) {
+        populateQuoteBookSelects();
+    }
 
     if (readingModeOpen) {
         populateReadingModeSwitcher();
@@ -6065,11 +6232,774 @@ function resetReadingTimer() {
 }
 
 /* ==========================================================================
+   Context-Aware Weekly Release Calendar (Ongoing Serialized Titles)
+   ========================================================================== */
+function loadReleaseCalendarMode() {
+    try {
+        const val = localStorage.getItem(CALENDAR_MODE_KEY);
+        if (val === 'always' || val === 'hide' || val === 'auto') return val;
+    } catch {
+        // Ignore storage read errors
+    }
+    return 'auto';
+}
+
+function saveReleaseCalendarMode(mode) {
+    releaseCalendarMode = mode === 'always' || mode === 'hide' ? mode : 'auto';
+    try {
+        localStorage.setItem(CALENDAR_MODE_KEY, releaseCalendarMode);
+    } catch {
+        // Ignore storage quota errors
+    }
+}
+
+function getTodayWeekdayCode() {
+    const jsDay = new Date().getDay();
+    return (WEEKDAYS.find(d => d.jsDay === jsDay) || WEEKDAYS[0]).code;
+}
+
+function formatUpdateDaysShort(days) {
+    const normalized = normalizeUpdateDays(days);
+    return normalized
+        .map(code => WEEKDAYS.find(d => d.code === code)?.short || code)
+        .join(', ');
+}
+
+function getOngoingSerializedTitles() {
+    return library.filter(book => {
+        const format = getBookFormat(book);
+        return format !== 'novel'
+            && book.releaseStatus === 'ongoing'
+            && book.status !== 'dnf';
+    });
+}
+
+function setReleaseScheduleView(view) {
+    releaseScheduleView = view === 'week' ? 'week' : 'today';
+    document.querySelectorAll('[data-release-view]').forEach(btn => {
+        const active = btn.dataset.releaseView === releaseScheduleView;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+    renderReleaseSchedule();
+}
+
+function renderReleaseSchedule() {
+    const section = document.getElementById('release-schedule-section');
+    const metaEl = document.getElementById('release-schedule-meta');
+    const bodyEl = document.getElementById('release-schedule-body');
+    if (!section || !bodyEl) return;
+
+    const ongoing = getOngoingSerializedTitles();
+    const shouldShow = releaseCalendarMode === 'always'
+        || (releaseCalendarMode === 'auto' && ongoing.length > 0);
+
+    section.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) return;
+
+    const todayCode = getTodayWeekdayCode();
+    const todayMeta = WEEKDAYS.find(d => d.code === todayCode) || WEEKDAYS[0];
+    const scheduled = ongoing.filter(b => normalizeUpdateDays(b.updateDays).length > 0);
+    const unscheduled = ongoing.filter(b => normalizeUpdateDays(b.updateDays).length === 0);
+    const todayDrops = scheduled.filter(b => normalizeUpdateDays(b.updateDays).includes(todayCode));
+
+    if (metaEl) {
+        if (!ongoing.length) {
+            metaEl.textContent = `${todayMeta.full} · No ongoing comics or webnovels tracked yet`;
+        } else if (todayDrops.length > 0) {
+            metaEl.textContent = `${todayMeta.full} · ${todayDrops.length} ${todayDrops.length === 1 ? 'title updates' : 'titles update'} today`;
+        } else {
+            metaEl.textContent = `${todayMeta.full} · ${scheduled.length} scheduled across the week`;
+        }
+    }
+
+    let mainHtml = '';
+
+    if (releaseScheduleView === 'today') {
+        if (todayDrops.length > 0) {
+            const rowsHtml = todayDrops.map(book => {
+                const format = getBookFormat(book);
+                const formatLabel = getFormatMeta(format).label;
+                const readUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title, book.author, format);
+                const chLabel = book.progressCurrent > 0 ? `Ch. ${book.progressCurrent}` : 'Not started';
+                const coverTint = getGenreColor((book.genres && book.genres[0]) || 'Fantasy');
+                const safeCover = sanitizeSafeUrl(book.cover);
+                const coverHtml = safeCover
+                    ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+                    : escapeHtml((book.title || '?').charAt(0).toUpperCase());
+
+                return `
+                    <article class="release-drop-row">
+                        <div class="release-drop-cover" style="background:${coverTint}" aria-hidden="true">${coverHtml}</div>
+                        <div class="release-drop-info">
+                            <h3 class="release-drop-title" title="${escapeHtml(book.title)}">${escapeHtml(book.title)}</h3>
+                            <div class="release-drop-meta">
+                                <span>${escapeHtml(formatLabel)}</span>
+                                <span class="meta-sep" aria-hidden="true">·</span>
+                                <span class="mono-num">${escapeHtml(chLabel)}</span>
+                            </div>
+                        </div>
+                        <div class="release-drop-actions">
+                            <button type="button" class="btn-secondary btn-compact mono-num" onclick="stepBookProgress(${book.id}, 1)" title="Mark next chapter read">+1 ch</button>
+                            <a href="${escapeHtml(readUrl)}" target="_blank" rel="noopener noreferrer" class="release-read-link">Read ↗</a>
+                        </div>
+                    </article>
+                `;
+            }).join('');
+            mainHtml = `<div class="release-today-list">${rowsHtml}</div>`;
+        } else if (scheduled.length > 0) {
+            const todayIdx = WEEKDAYS.findIndex(d => d.code === todayCode);
+            let nextDayMsg = 'No scheduled drops today.';
+            for (let offset = 1; offset <= 6; offset++) {
+                const candidate = WEEKDAYS[(todayIdx + offset) % 7];
+                const count = scheduled.filter(b => normalizeUpdateDays(b.updateDays).includes(candidate.code)).length;
+                if (count > 0) {
+                    nextDayMsg = `No drops scheduled for ${todayMeta.full}. Next up: ${count} ${count === 1 ? 'title' : 'titles'} on ${candidate.full}.`;
+                    break;
+                }
+            }
+            mainHtml = `
+                <div class="release-empty-day">
+                    <span>${escapeHtml(nextDayMsg)}</span>
+                    <button type="button" class="text-action" onclick="setReleaseScheduleView('week')">View full week</button>
+                </div>
+            `;
+        } else {
+            mainHtml = `
+                <div class="release-empty-day">
+                    <span>Assign an update day to any ongoing manhwa, manga, manhua, or webnovel to get one-click release links right here.</span>
+                </div>
+            `;
+        }
+    } else {
+        const colsHtml = WEEKDAYS.map(day => {
+            const isToday = day.code === todayCode;
+            const dayBooks = scheduled.filter(b => normalizeUpdateDays(b.updateDays).includes(day.code));
+            const itemsHtml = dayBooks.length
+                ? dayBooks.map(book => {
+                    const format = getBookFormat(book);
+                    const readUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title, book.author, format);
+                    const chLabel = book.progressCurrent > 0 ? `Ch. ${book.progressCurrent}` : getFormatMeta(format).label;
+                    return `
+                        <div class="release-week-item">
+                            <div class="release-week-item-title" title="${escapeHtml(book.title)}">${escapeHtml(book.title)}</div>
+                            <div class="release-week-item-meta mono-num">${escapeHtml(chLabel)}</div>
+                            <div class="release-week-item-actions">
+                                <a href="${escapeHtml(readUrl)}" target="_blank" rel="noopener noreferrer" class="release-week-link">Read ↗</a>
+                                <button type="button" class="release-week-ch-btn" onclick="stepBookProgress(${book.id}, 1)" title="Mark next chapter read">+1</button>
+                            </div>
+                        </div>
+                    `;
+                }).join('')
+                : `<div class="release-day-none">—</div>`;
+
+            return `
+                <div class="release-day-col ${isToday ? 'is-today' : ''}">
+                    <div class="release-day-col-head">
+                        <span class="release-day-name">${day.short}${isToday ? ' <span class="release-day-today-tag">· Today</span>' : ''}</span>
+                        <span class="release-day-count mono-num">${dayBooks.length || ''}</span>
+                    </div>
+                    <div class="release-day-items">${itemsHtml}</div>
+                </div>
+            `;
+        }).join('');
+        mainHtml = `<div class="release-week-grid">${colsHtml}</div>`;
+    }
+
+    const unscheduledHtml = unscheduled.length > 0
+        ? `
+            <div class="release-unscheduled">
+                <span>Set update day for:</span>
+                ${unscheduled.slice(0, 6).map(book => `<button type="button" class="release-unscheduled-btn" onclick="openEditModal(${book.id})">${escapeHtml(book.title)}</button>`).join('')}
+                ${unscheduled.length > 6 ? `<span class="mono-num">+${unscheduled.length - 6} more</span>` : ''}
+            </div>
+        `
+        : '';
+
+    bodyEl.innerHTML = `${mainHtml}${unscheduledHtml}`;
+}
+
+/* ==========================================================================
+   Quote Vault & Aesthetic Quote Card Studio
+   ========================================================================== */
+function normalizeQuoteEntryLocal(raw) {
+    const id = String(raw?.id || `quote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`).slice(0, 80);
+    const text = String(raw?.text || '').trim().slice(0, 800);
+    const bookTitle = String(raw?.bookTitle || '').trim().slice(0, 180);
+    const bookAuthor = String(raw?.bookAuthor || '').trim().slice(0, 120);
+    const speaker = String(raw?.speaker || '').trim().slice(0, 80);
+    const marker = String(raw?.marker || '').trim().slice(0, 48);
+    const style = QUOTE_CARD_THEMES[raw?.cardStyle] ? raw.cardStyle : 'linen';
+    const rawBookId = Number(raw?.bookId);
+    const bookId = Number.isFinite(rawBookId) && rawBookId >= 0 ? Math.floor(rawBookId) : 0;
+    const now = Date.now();
+    return {
+        id,
+        bookId,
+        bookTitle,
+        bookAuthor,
+        text,
+        speaker,
+        marker,
+        cardStyle: style,
+        createdAt: Number.isFinite(Number(raw?.createdAt)) ? Number(raw.createdAt) : now,
+        updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : now
+    };
+}
+
+function loadGuestQuotes() {
+    try {
+        const raw = localStorage.getItem(QUOTES_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .map(normalizeQuoteEntryLocal)
+            .filter(q => q.text && q.bookTitle)
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    } catch {
+        return [];
+    }
+}
+
+function saveGuestQuotes() {
+    if (authProvider === 'google') return;
+    if (authProvider === 'email' && authToken) {
+        syncEmailQuotes(quotes);
+        return;
+    }
+    try {
+        localStorage.setItem(QUOTES_STORAGE_KEY, JSON.stringify(quotes));
+    } catch {
+        // Ignore storage quota errors
+    }
+}
+
+async function loadEmailQuotes(guestQuotesToMigrate = []) {
+    if (!authToken) return;
+    try {
+        const res = await fetch('/api/quotes', {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const remote = Array.isArray(data.quotes)
+            ? data.quotes.map(normalizeQuoteEntryLocal).filter(q => q.text && q.bookTitle)
+            : [];
+        if (remote.length === 0 && guestQuotesToMigrate.length > 0) {
+            quotes = guestQuotesToMigrate;
+            await syncEmailQuotes(quotes);
+        } else {
+            quotes = remote.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        }
+    } catch {
+        // Non-fatal fallback
+    }
+}
+
+async function syncEmailQuotes(list) {
+    if (!authToken) return;
+    try {
+        await fetch('/api/quotes', {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${authToken}`
+            },
+            body: JSON.stringify({ quotes: list })
+        });
+    } catch {
+        showToast('Could not sync quote vault right now.');
+    }
+}
+
+function updateQuoteVaultBadge() {
+    const labelEl = document.getElementById('quote-vault-count-label');
+    if (labelEl) {
+        labelEl.textContent = quotes.length > 0 ? `(${quotes.length})` : '';
+    }
+}
+
+function openQuoteVault(prefillBookId = null) {
+    populateQuoteBookSelects();
+    populateQuoteVaultFilterSelect();
+    updateQuoteVaultBadge();
+
+    if (prefillBookId) {
+        const book = library.find(b => b.id === prefillBookId);
+        resetQuoteStudioForm({ keepOpen: true });
+        if (book) {
+            const selectEl = document.getElementById('quote-book-select');
+            if (selectEl) selectEl.value = String(book.id);
+            document.getElementById('quote-book-title').value = book.title || '';
+            document.getElementById('quote-book-author').value = book.author || '';
+            const markerInput = document.getElementById('quote-marker');
+            if (markerInput && !markerInput.value) {
+                markerInput.value = getDefaultJournalMarker(book);
+            }
+        }
+        switchQuoteModalTab('studio');
+    } else {
+        switchQuoteModalTab(activeQuoteTab || 'studio');
+    }
+
+    renderQuoteCardPreview();
+    renderQuoteVaultList();
+    document.getElementById('quotes-overlay').classList.add('is-open');
+}
+
+function closeQuoteVault() {
+    document.getElementById('quotes-overlay')?.classList.remove('is-open');
+}
+
+function switchQuoteModalTab(tab) {
+    activeQuoteTab = tab === 'vault' ? 'vault' : 'studio';
+    document.querySelectorAll('[data-quote-tab]').forEach(btn => {
+        const active = btn.dataset.quoteTab === activeQuoteTab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+    document.getElementById('quote-panel-studio')?.classList.toggle('hidden', activeQuoteTab !== 'studio');
+    document.getElementById('quote-panel-vault')?.classList.toggle('hidden', activeQuoteTab !== 'vault');
+    if (activeQuoteTab === 'vault') {
+        populateQuoteVaultFilterSelect();
+        renderQuoteVaultList();
+    } else {
+        renderQuoteCardPreview();
+    }
+}
+
+function populateQuoteBookSelects() {
+    const selectEl = document.getElementById('quote-book-select');
+    if (!selectEl) return;
+    const prevValue = selectEl.value;
+    const sorted = [...library].sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    selectEl.innerHTML = `<option value="">Choose a book or type custom title...</option>` + sorted
+        .map(book => `<option value="${book.id}">${escapeHtml(book.title)}${book.author ? ` — ${escapeHtml(book.author)}` : ''}</option>`)
+        .join('');
+    if (prevValue && sorted.some(b => String(b.id) === prevValue)) {
+        selectEl.value = prevValue;
+    }
+}
+
+function populateQuoteVaultFilterSelect() {
+    const filterEl = document.getElementById('quote-vault-book-filter');
+    if (!filterEl) return;
+    const prevValue = filterEl.value || 'all';
+    const titles = Array.from(new Set(quotes.map(q => q.bookTitle).filter(Boolean)))
+        .sort((a, b) => a.localeCompare(b));
+    filterEl.innerHTML = `<option value="all">All titles (${quotes.length})</option>` + titles
+        .map(title => `<option value="${escapeHtml(title)}">${escapeHtml(title)}</option>`)
+        .join('');
+    if (prevValue === 'all' || titles.includes(prevValue)) {
+        filterEl.value = prevValue;
+    }
+}
+
+function handleQuoteBookSelectChange() {
+    const selectEl = document.getElementById('quote-book-select');
+    const selectedId = Number(selectEl?.value || 0);
+    if (!selectedId) {
+        renderQuoteCardPreview();
+        return;
+    }
+    const book = library.find(b => b.id === selectedId);
+    if (!book) return;
+    document.getElementById('quote-book-title').value = book.title || '';
+    document.getElementById('quote-book-author').value = book.author || '';
+    const markerInput = document.getElementById('quote-marker');
+    if (markerInput && !markerInput.value.trim()) {
+        markerInput.value = getDefaultJournalMarker(book);
+    }
+    renderQuoteCardPreview();
+}
+
+function selectQuoteCardStyle(style) {
+    activeQuoteStyle = QUOTE_CARD_THEMES[style] ? style : 'linen';
+    document.querySelectorAll('[data-quote-style]').forEach(btn => {
+        const active = btn.dataset.quoteStyle === activeQuoteStyle;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+    });
+    renderQuoteCardPreview();
+}
+
+function selectQuoteCardRatio(ratio) {
+    activeQuoteRatio = QUOTE_CARD_RATIOS[ratio] ? ratio : 'square';
+    document.querySelectorAll('[data-quote-ratio]').forEach(btn => {
+        const active = btn.dataset.quoteRatio === activeQuoteRatio;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+    });
+    renderQuoteCardPreview();
+}
+
+function getActiveQuoteFormData() {
+    const bookIdVal = Number(document.getElementById('quote-book-select')?.value || 0);
+    return {
+        bookId: Number.isFinite(bookIdVal) && bookIdVal > 0 ? Math.floor(bookIdVal) : 0,
+        bookTitle: (document.getElementById('quote-book-title')?.value || '').trim().slice(0, 180),
+        bookAuthor: (document.getElementById('quote-book-author')?.value || '').trim().slice(0, 120),
+        text: (document.getElementById('quote-text')?.value || '').trim().slice(0, 800),
+        speaker: (document.getElementById('quote-speaker')?.value || '').trim().slice(0, 80),
+        marker: (document.getElementById('quote-marker')?.value || '').trim().slice(0, 48),
+        cardStyle: activeQuoteStyle
+    };
+}
+
+function renderQuoteCardPreview() {
+    const previewEl = document.getElementById('quote-card-preview');
+    const charEl = document.getElementById('quote-char-count');
+    if (!previewEl) return;
+
+    const rawText = document.getElementById('quote-text')?.value || '';
+    if (charEl) charEl.textContent = `${rawText.length} / 800`;
+
+    const data = getActiveQuoteFormData();
+    const displayText = data.text || '“The Beauty of the House is immeasurable; its Kindness infinite.”';
+    const displayTitle = data.bookTitle || 'Piranesi';
+    const metaParts = [data.bookAuthor || (!data.bookTitle ? 'Susanna Clarke' : ''), data.marker].filter(Boolean);
+    const lengthClass = displayText.length <= 95 ? 'is-short' : (displayText.length >= 260 ? 'is-long' : '');
+
+    previewEl.className = `quote-card-canvas theme-${activeQuoteStyle} ratio-${activeQuoteRatio}`;
+    previewEl.innerHTML = `
+        <div class="qc-top-mark" aria-hidden="true">“</div>
+        <div class="qc-body">
+            <p class="qc-text ${lengthClass}">${escapeHtml(displayText)}</p>
+            ${data.speaker ? `<div class="qc-speaker">— ${escapeHtml(data.speaker)}</div>` : ''}
+        </div>
+        <div class="qc-footer">
+            <div class="qc-source">
+                <div class="qc-book-title">${escapeHtml(displayTitle)}</div>
+                ${metaParts.length ? `<div class="qc-book-meta">${escapeHtml(metaParts.join(' · '))}</div>` : ''}
+            </div>
+            <div class="qc-colophon">the reading nook.</div>
+        </div>
+    `;
+}
+
+function resetQuoteStudioForm() {
+    editingQuoteId = null;
+    const selectEl = document.getElementById('quote-book-select');
+    if (selectEl) selectEl.value = '';
+    const titleEl = document.getElementById('quote-book-title');
+    if (titleEl) titleEl.value = '';
+    const authorEl = document.getElementById('quote-book-author');
+    if (authorEl) authorEl.value = '';
+    const textEl = document.getElementById('quote-text');
+    if (textEl) textEl.value = '';
+    const speakerEl = document.getElementById('quote-speaker');
+    if (speakerEl) speakerEl.value = '';
+    const markerEl = document.getElementById('quote-marker');
+    if (markerEl) markerEl.value = '';
+
+    const headingEl = document.getElementById('quote-form-heading');
+    if (headingEl) headingEl.textContent = 'Craft a quote card';
+    const saveBtn = document.getElementById('quote-save-btn');
+    if (saveBtn) saveBtn.textContent = 'Save to Vault';
+    document.getElementById('quote-cancel-edit-btn')?.classList.add('hidden');
+    renderQuoteCardPreview();
+}
+
+function cancelEditQuote() {
+    resetQuoteStudioForm();
+}
+
+async function handleQuoteSubmit(event) {
+    event.preventDefault();
+    const data = getActiveQuoteFormData();
+    if (!data.bookTitle || !data.text) {
+        showToast('Add a title and quote before saving.');
+        return;
+    }
+
+    const saveBtn = document.getElementById('quote-save-btn');
+    if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = editingQuoteId ? 'Updating...' : 'Saving...';
+    }
+
+    try {
+        if (editingQuoteId) {
+            if (authProvider === 'google' && currentUser && window.ReadingNookFirebase?.updateQuote) {
+                await window.ReadingNookFirebase.updateQuote(currentUser.id, editingQuoteId, data);
+            } else {
+                quotes = quotes.map(q => q.id === editingQuoteId
+                    ? { ...q, ...data, updatedAt: Date.now() }
+                    : q);
+                saveGuestQuotes();
+            }
+            showToast('Quote updated.');
+            resetQuoteStudioForm();
+        } else {
+            const newQuote = normalizeQuoteEntryLocal({
+                id: `quote-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                ...data,
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+            });
+            if (authProvider === 'google' && currentUser && window.ReadingNookFirebase?.createQuote) {
+                await window.ReadingNookFirebase.createQuote(currentUser.id, newQuote);
+            } else {
+                quotes.unshift(newQuote);
+                saveGuestQuotes();
+            }
+            showToast('Saved quote to your vault.');
+            document.getElementById('quote-text').value = '';
+            document.getElementById('quote-speaker').value = '';
+            renderQuoteCardPreview();
+        }
+        updateQuoteVaultBadge();
+        populateQuoteVaultFilterSelect();
+        renderQuoteVaultList();
+    } catch (err) {
+        showToast(formatSyncError(err));
+    } finally {
+        if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.textContent = editingQuoteId ? 'Update Quote' : 'Save to Vault';
+        }
+    }
+}
+
+async function exportQuoteCardPng(quoteData, ratioKey = activeQuoteRatio) {
+    if (typeof html2canvas !== 'function') {
+        showToast('Export helper is still loading. Try again in a moment.');
+        return;
+    }
+    const text = (quoteData?.text || '').trim();
+    const bookTitle = (quoteData?.bookTitle || '').trim();
+    if (!text) {
+        showToast('Type a quote first to download a card.');
+        return;
+    }
+
+    const theme = QUOTE_CARD_THEMES[quoteData.cardStyle] || QUOTE_CARD_THEMES.linen;
+    const dims = QUOTE_CARD_RATIOS[ratioKey] || QUOTE_CARD_RATIOS.square;
+    const metaParts = [quoteData.bookAuthor, quoteData.marker].filter(Boolean);
+    const fontSize = text.length <= 95 ? '30px' : (text.length >= 260 ? '20px' : '25px');
+    const lineHeight = text.length <= 95 ? '1.42' : '1.5';
+
+    const exportNode = document.createElement('div');
+    exportNode.style.cssText = [
+        `width: ${dims.width}px`,
+        `min-height: ${dims.height}px`,
+        `padding: ${dims.padding}`,
+        `background: ${theme.bg}`,
+        `color: ${theme.ink}`,
+        `border: 1px solid ${theme.border}`,
+        'box-sizing: border-box',
+        'display: flex',
+        'flex-direction: column',
+        'justify-content: space-between',
+        'gap: 28px',
+        'font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+        'position: fixed',
+        'left: -9999px',
+        'top: 0'
+    ].join(';');
+
+    exportNode.innerHTML = `
+        <div style="font-family:'Fraunces', Georgia, serif; font-size:56px; line-height:0.65; color:${theme.accent};">“</div>
+        <div style="flex:1; display:flex; flex-direction:column; justify-content:center; gap:16px;">
+            <p style="margin:0; font-family:'Fraunces', Georgia, serif; font-size:${fontSize}; line-height:${lineHeight}; font-weight:400; letter-spacing:-0.01em; color:${theme.ink}; white-space:pre-wrap; word-break:break-word;">${escapeHtml(text)}</p>
+            ${quoteData.speaker ? `<div style="font-size:15px; font-weight:600; color:${theme.accent};">— ${escapeHtml(quoteData.speaker)}</div>` : ''}
+        </div>
+        <div style="padding-top:18px; border-top:1px solid ${theme.rule}; display:flex; align-items:flex-end; justify-content:space-between; gap:18px;">
+            <div style="min-width:0;">
+                <div style="font-family:'Fraunces', Georgia, serif; font-size:18px; font-weight:500; color:${theme.ink}; line-height:1.25;">${escapeHtml(bookTitle || 'Untitled')}</div>
+                ${metaParts.length ? `<div style="margin-top:4px; font-size:13px; color:${theme.muted};">${escapeHtml(metaParts.join(' · '))}</div>` : ''}
+            </div>
+            <div style="font-family:'Fraunces', Georgia, serif; font-size:13px; color:${theme.muted}; white-space:nowrap; flex-shrink:0;">the reading nook.</div>
+        </div>
+    `;
+
+    document.body.appendChild(exportNode);
+    try {
+        const canvas = await html2canvas(exportNode, { scale: 2, backgroundColor: theme.bg });
+        const slug = (bookTitle || 'quote')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 36) || 'quote';
+        const link = document.createElement('a');
+        link.download = `reading-nook-${slug}.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+        showToast(`Downloaded reading-nook-${slug}.png`);
+    } catch {
+        showToast('Could not export quote card.');
+    } finally {
+        document.body.removeChild(exportNode);
+    }
+}
+
+async function exportActiveQuoteCard() {
+    const data = getActiveQuoteFormData();
+    const btn = document.getElementById('quote-export-btn');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Exporting...';
+    }
+    try {
+        await exportQuoteCardPng(data, activeQuoteRatio);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Download PNG';
+        }
+    }
+}
+
+async function copyActiveQuoteText() {
+    const data = getActiveQuoteFormData();
+    if (!data.text) {
+        showToast('Type a quote first to copy.');
+        return;
+    }
+    const attributionParts = [
+        data.speaker ? `— ${data.speaker}` : '',
+        data.bookTitle ? `${data.bookTitle}${data.bookAuthor ? ` by ${data.bookAuthor}` : ''}` : '',
+        data.marker || ''
+    ].filter(Boolean);
+    const formatted = `“${data.text}”${attributionParts.length ? `\n${attributionParts.join(' · ')}` : ''}`;
+
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(formatted);
+            showToast('Quote copied to clipboard.');
+        } else {
+            showToast('Clipboard access is unavailable in this browser.');
+        }
+    } catch {
+        showToast('Could not copy quote.');
+    }
+}
+
+function renderQuoteVaultList() {
+    const listEl = document.getElementById('quote-vault-list');
+    if (!listEl) return;
+
+    const query = (document.getElementById('quote-vault-search')?.value || '').trim().toLowerCase();
+    const titleFilter = document.getElementById('quote-vault-book-filter')?.value || 'all';
+
+    const filtered = quotes.filter(q => {
+        if (titleFilter !== 'all' && q.bookTitle !== titleFilter) return false;
+        if (!query) return true;
+        return [q.text, q.bookTitle, q.bookAuthor, q.speaker, q.marker]
+            .some(field => String(field || '').toLowerCase().includes(query));
+    });
+
+    if (!filtered.length) {
+        listEl.innerHTML = `<div class="quote-vault-empty">${quotes.length
+            ? 'No saved quotes match your search.'
+            : 'Your quote vault is quiet. Craft a passage in Card Studio and save it here.'}</div>`;
+        return;
+    }
+
+    listEl.innerHTML = filtered.map(q => {
+        const safeId = escapeHtml(q.id);
+        const metaParts = [
+            q.speaker ? `— ${q.speaker}` : '',
+            q.bookTitle,
+            q.bookAuthor,
+            q.marker
+        ].filter(Boolean);
+
+        return `
+            <article class="quote-vault-item">
+                <p class="quote-vault-text">“${escapeHtml(q.text)}”</p>
+                <div class="quote-vault-footer">
+                    <div class="quote-vault-meta">${metaParts.map(p => `<span>${escapeHtml(p)}</span>`).join('<span class="meta-sep" aria-hidden="true">·</span>')}</div>
+                    <div class="quote-vault-actions">
+                        <button type="button" class="btn-secondary btn-compact" onclick="exportSavedQuoteCard('${safeId}')">PNG</button>
+                        <button type="button" class="btn-subtle btn-compact" onclick="openQuoteInStudio('${safeId}')">Style</button>
+                        <button type="button" class="btn-subtle btn-compact" onclick="editSavedQuote('${safeId}')">Edit</button>
+                        <button type="button" class="btn-subtle btn-compact btn-danger-subtle" onclick="deleteSavedQuote('${safeId}')">Delete</button>
+                    </div>
+                </div>
+            </article>
+        `;
+    }).join('');
+}
+
+function loadQuoteIntoStudio(quote, { asEdit = false } = {}) {
+    if (!quote) return;
+    editingQuoteId = asEdit ? quote.id : null;
+    populateQuoteBookSelects();
+    const selectEl = document.getElementById('quote-book-select');
+    if (selectEl) {
+        selectEl.value = quote.bookId && library.some(b => b.id === quote.bookId) ? String(quote.bookId) : '';
+    }
+    document.getElementById('quote-book-title').value = quote.bookTitle || '';
+    document.getElementById('quote-book-author').value = quote.bookAuthor || '';
+    document.getElementById('quote-text').value = quote.text || '';
+    document.getElementById('quote-speaker').value = quote.speaker || '';
+    document.getElementById('quote-marker').value = quote.marker || '';
+    selectQuoteCardStyle(quote.cardStyle || 'linen');
+
+    const headingEl = document.getElementById('quote-form-heading');
+    if (headingEl) headingEl.textContent = asEdit ? 'Edit saved quote' : 'Craft a quote card';
+    const saveBtn = document.getElementById('quote-save-btn');
+    if (saveBtn) saveBtn.textContent = asEdit ? 'Update Quote' : 'Save to Vault';
+    document.getElementById('quote-cancel-edit-btn')?.classList.toggle('hidden', !asEdit);
+    switchQuoteModalTab('studio');
+    renderQuoteCardPreview();
+}
+
+function openQuoteInStudio(quoteId) {
+    const quote = quotes.find(q => q.id === quoteId);
+    if (!quote) return;
+    loadQuoteIntoStudio(quote, { asEdit: false });
+}
+
+function editSavedQuote(quoteId) {
+    const quote = quotes.find(q => q.id === quoteId);
+    if (!quote) return;
+    loadQuoteIntoStudio(quote, { asEdit: true });
+}
+
+async function exportSavedQuoteCard(quoteId) {
+    const quote = quotes.find(q => q.id === quoteId);
+    if (!quote) return;
+    await exportQuoteCardPng(quote, activeQuoteRatio);
+}
+
+function deleteSavedQuote(quoteId) {
+    const quote = quotes.find(q => q.id === quoteId);
+    if (!quote) return;
+    openConfirmModal(
+        'Remove quote?',
+        `Remove this quote from "${quote.bookTitle}"? This cannot be undone.`,
+        'Remove',
+        async () => {
+            try {
+                if (authProvider === 'google' && currentUser && window.ReadingNookFirebase?.deleteQuote) {
+                    await window.ReadingNookFirebase.deleteQuote(currentUser.id, quoteId);
+                } else {
+                    quotes = quotes.filter(q => q.id !== quoteId);
+                    saveGuestQuotes();
+                }
+                if (editingQuoteId === quoteId) {
+                    resetQuoteStudioForm();
+                }
+                updateQuoteVaultBadge();
+                populateQuoteVaultFilterSelect();
+                renderQuoteVaultList();
+                showToast('Quote removed.');
+            } catch (err) {
+                showToast(formatSyncError(err));
+            }
+        }
+    );
+}
+
+/* ==========================================================================
    Bootstrap
    ========================================================================== */
 initGenrePicker();
 handleComposerFormatChange();
 syncReadViewButtons();
+updateQuoteVaultBadge();
 applyTheme(localStorage.getItem(THEME_KEY) || 'light');
 updateAuthUI();
 updateUI();
