@@ -50,6 +50,36 @@ function sanitizeGenreLabel(raw) {
   return cleaned;
 }
 
+function sanitizeActivityMap(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const dateRe = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+  const clamp = (val, max) => {
+    const n = Math.floor(Number(val) || 0);
+    return Number.isFinite(n) && n > 0 ? Math.min(max, n) : 0;
+  };
+  const out = {};
+  const entries = Object.entries(input)
+    .filter(([k]) => dateRe.test(k))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-400);
+  for (const [dateKey, val] of entries) {
+    if (!val || typeof val !== 'object') continue;
+    const chapters = clamp(val.chapters, 9999);
+    const journalEntries = clamp(val.journalEntries, 999);
+    const booksFinished = clamp(val.booksFinished, 99);
+    const sessions = clamp(val.sessions, 99);
+    if (chapters + journalEntries + booksFinished + sessions <= 0) continue;
+    out[dateKey] = {
+      date: dateKey,
+      chapters,
+      journalEntries,
+      booksFinished,
+      sessions,
+    };
+  }
+  return out;
+}
+
 function normalizeGenresList(raw, limit = 6) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
@@ -229,6 +259,9 @@ function sanitizeBooks(input) {
     const releaseStatus = ALLOWED_RELEASE_STATUSES.has(item.releaseStatus)
       ? item.releaseStatus
       : (format === 'novel' ? 'completed' : 'ongoing');
+    const hiatusNote = format !== 'novel' && typeof item.hiatusNote === 'string'
+      ? item.hiatusNote.trim().slice(0, 140)
+      : '';
     const updateDaysOrder = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
     const rawUpdateDays = Array.isArray(item.updateDays) ? item.updateDays : [];
     const pickedDays = new Set(
@@ -267,6 +300,7 @@ function sanitizeBooks(input) {
       format,
       isSeries,
       releaseStatus,
+      hiatusNote,
       updateDays,
       progressCurrent,
       progressTotal,
@@ -1407,6 +1441,26 @@ app.put('/api/quotes', requireAuth, (req, res) => {
   store.quotes[req.user.id] = sanitized;
   saveStore(store);
   return res.json({ quotes: sanitized });
+});
+
+app.get('/api/activity', requireAuth, (req, res) => {
+  const activity = store.activity && typeof store.activity[req.user.id] === 'object'
+    ? store.activity[req.user.id]
+    : {};
+  return res.json({ activity });
+});
+
+app.put('/api/activity', requireAuth, (req, res) => {
+  const sanitized = sanitizeActivityMap(req.body?.activity);
+  if (sanitized === null) {
+    return res.status(400).json({ error: 'Invalid activity payload.' });
+  }
+  if (!store.activity || typeof store.activity !== 'object') {
+    store.activity = {};
+  }
+  store.activity[req.user.id] = sanitized;
+  saveStore(store);
+  return res.json({ activity: sanitized });
 });
 
 /* ==========================================================================

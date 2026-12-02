@@ -43,6 +43,10 @@ service cloud.firestore {
       return val is string && val.size() <= 10 && (val == '' || val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
     }
 
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function isValidAvatarId(val) {
       return val is string
         && val.size() >= 1
@@ -168,7 +172,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'author', 'format', 'isSeries', 'releaseStatus',
-          'updateDays', 'progressCurrent', 'progressTotal', 'cover', 'shopUrl',
+          'hiatusNote', 'updateDays', 'progressCurrent', 'progressTotal', 'cover', 'shopUrl',
           'genres', 'tropes', 'status', 'rating', 'note',
           'startedDate', 'finishedDate', 'rereadCount', 'isPublic',
           'createdAt', 'updatedAt'
@@ -188,6 +192,7 @@ service cloud.firestore {
         && (!('format' in data) || isValidFormat(data.format))
         && (!('isSeries' in data) || data.isSeries is bool)
         && (!('releaseStatus' in data) || isValidReleaseStatus(data.releaseStatus))
+        && (!('hiatusNote' in data) || (data.hiatusNote is string && data.hiatusNote.size() <= 140))
         && (!('updateDays' in data) || isValidUpdateDaysList(data.updateDays))
         && (!('progressCurrent' in data) || isValidProgressValue(data.progressCurrent))
         && (!('progressTotal' in data) || isValidProgressValue(data.progressTotal))
@@ -249,7 +254,7 @@ service cloud.firestore {
     function isBookProgressOrDetailsAction() {
       return isBookImmutablePreserved()
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'format', 'isSeries', 'releaseStatus', 'updateDays',
+          'status', 'format', 'isSeries', 'releaseStatus', 'hiatusNote', 'updateDays',
           'progressCurrent', 'progressTotal', 'genres', 'tropes',
           'shopUrl', 'startedDate', 'finishedDate', 'rereadCount',
           'isPublic', 'rating', 'note', 'updatedAt'
@@ -435,6 +440,48 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'bookId', 'bookTitle', 'bookAuthor', 'text', 'speaker', 'marker', 'cardStyle', 'updatedAt'
+        ]);
+    }
+
+    // =========================================================================
+    // Validation Blueprint: ActivityDay
+    // =========================================================================
+    function isValidActivityDay(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'date', 'ownerId', 'chapters', 'journalEntries', 'booksFinished', 'sessions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'ownerId', 'chapters', 'journalEntries', 'booksFinished', 'sessions', 'createdAt', 'updatedAt'
+        ])
+        && isValidDateKey(data.date)
+        && data.date == dateKey
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.chapters is int
+        && data.chapters >= 0
+        && data.chapters <= 9999
+        && data.journalEntries is int
+        && data.journalEntries >= 0
+        && data.journalEntries <= 999
+        && data.booksFinished is int
+        && data.booksFinished >= 0
+        && data.booksFinished <= 99
+        && data.sessions is int
+        && data.sessions >= 0
+        && data.sessions <= 99
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isActivityDayUpdateAction() {
+      return incoming().date == existing().date
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'chapters', 'journalEntries', 'booksFinished', 'sessions', 'updatedAt'
         ]);
     }
 
@@ -639,6 +686,39 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId)
           && isValidId(quoteId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // =======================================================================
+      // Subcollection: /users/{userId}/activity/{dateKey}
+      // =======================================================================
+      match /activity/{dateKey} {
+        allow get: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isVerifiedOwner(userId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidActivityDay(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidActivityDay(incoming(), userId, dateKey)
+          && isActivityDayUpdateAction();
+
+        allow delete: if isValidId(userId)
+          && isValidDateKey(dateKey)
           && isVerifiedOwner(userId)
           && existing().ownerId == request.auth.uid;
       }

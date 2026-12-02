@@ -57,4 +57,7 @@ export const {
   createQuotesBatch,
   updateQuote,
   deleteQuote,
+  subscribeUserActivity,
+  logActivityDay,
+  mergeActivityBatch,
 } = firebaseClientApi;

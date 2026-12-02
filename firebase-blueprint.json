@@ -91,6 +91,11 @@
           "description": "Publication release state for serialized titles or completed works.",
           "enum": ["completed", "ongoing", "hiatus"]
         },
+        "hiatusNote": {
+          "type": "string",
+          "description": "Optional note for hiatus or season break reminders (e.g., where the plot paused).",
+          "maxLength": 140
+        },
         "updateDays": {
           "type": "array",
           "description": "Optional list of up to 7 weekly release day codes (mon, tue, wed, thu, fri, sat, sun) for ongoing serialized titles."
@@ -458,6 +463,63 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ActivityDay": {
+      "title": "ActivityDay",
+      "description": "Daily reading activity summary for streak calculation and the reading activity heatmap.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "description": "Local calendar date key in YYYY-MM-DD format matching the document ID.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the reader.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapters": {
+          "type": "integer",
+          "description": "Chapters or series parts logged on this date (0 to 9999)."
+        },
+        "journalEntries": {
+          "type": "integer",
+          "description": "Journal notes added on this date (0 to 999)."
+        },
+        "booksFinished": {
+          "type": "integer",
+          "description": "Books or titles marked finished on this date (0 to 99)."
+        },
+        "sessions": {
+          "type": "integer",
+          "description": "Reading Mode sessions logged on this date (0 to 99)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily activity record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily activity record was last updated."
+        }
+      },
+      "required": [
+        "date",
+        "ownerId",
+        "chapters",
+        "journalEntries",
+        "booksFinished",
+        "sessions",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -496,6 +558,12 @@
         "$ref": "#/entities/QuoteEntry"
       },
       "description": "Private favorite quotes and highlights saved by userId for browsing and quote card export."
+    },
+    "/users/{userId}/activity/{dateKey}": {
+      "schema": {
+        "$ref": "#/entities/ActivityDay"
+      },
+      "description": "Private daily reading activity counters owned strictly by userId for streak and heatmap rendering."
     }
   }
 }

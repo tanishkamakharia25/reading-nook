@@ -649,6 +649,9 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     const releaseStatus = ALLOWED_RELEASE_STATUSES.has(book.releaseStatus)
       ? book.releaseStatus
       : (format === 'novel' ? 'completed' : 'ongoing');
+    const hiatusNote = format !== 'novel'
+      ? String(book.hiatusNote || '').trim().slice(0, 140)
+      : '';
     const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
       ? normalizeUpdateDays(book.updateDays)
       : [];
@@ -678,6 +681,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       format,
       isSeries,
       releaseStatus,
+      hiatusNote,
       updateDays,
       progressCurrent,
       progressTotal,
@@ -897,6 +901,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
             format: inferredFormat,
             isSeries: Boolean(data.isSeries),
             releaseStatus: ALLOWED_RELEASE_STATUSES.has(data.releaseStatus) ? data.releaseStatus : 'completed',
+            hiatusNote: typeof data.hiatusNote === 'string' ? data.hiatusNote.trim().slice(0, 140) : '',
             updateDays: normalizeUpdateDays(data.updateDays),
             progressCurrent: normalizeProgressInt(data.progressCurrent),
             progressTotal: normalizeProgressInt(data.progressTotal),
@@ -1034,6 +1039,9 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
     if (updates.releaseStatus !== undefined) {
       payload.releaseStatus = ALLOWED_RELEASE_STATUSES.has(updates.releaseStatus) ? updates.releaseStatus : 'completed';
+    }
+    if (updates.hiatusNote !== undefined) {
+      payload.hiatusNote = String(updates.hiatusNote || '').trim().slice(0, 140);
     }
     if (updates.updateDays !== undefined) {
       payload.updateDays = normalizeUpdateDays(updates.updateDays);
@@ -1582,6 +1590,126 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
+  /* ============================================================================
+     Daily Reading Activity Log (Streak & Activity Heatmap)
+     ============================================================================ */
+  const DATE_KEY_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+  function clampActivityInt(val, maxVal) {
+    const n = Math.floor(Number(val) || 0);
+    if (!Number.isFinite(n) || n < 0) return 0;
+    return Math.min(maxVal, n);
+  }
+
+  function subscribeUserActivity(uid, onActivity, onError) {
+    const colPath = `users/${uid}/activity`;
+    const q = query(collection(db, 'users', uid, 'activity'), where('ownerId', '==', uid));
+    return onSnapshot(
+      q,
+      snapshot => {
+        const map = {};
+        snapshot.docs.forEach(d => {
+          const data = d.data() || {};
+          const key = typeof data.date === 'string' && DATE_KEY_RE.test(data.date) ? data.date : d.id;
+          if (!DATE_KEY_RE.test(key)) return;
+          map[key] = {
+            date: key,
+            chapters: clampActivityInt(data.chapters, 9999),
+            journalEntries: clampActivityInt(data.journalEntries, 999),
+            booksFinished: clampActivityInt(data.booksFinished, 99),
+            sessions: clampActivityInt(data.sessions, 99),
+          };
+        });
+        onActivity(map);
+      },
+      error => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, colPath);
+        } catch (wrapped) {
+          if (typeof onError === 'function') onError(wrapped);
+        }
+      }
+    );
+  }
+
+  async function logActivityDay(uid, dateKey, deltas = {}) {
+    const cleanDate = String(dateKey || '').trim();
+    if (!DATE_KEY_RE.test(cleanDate)) return null;
+    const dChapters = clampActivityInt(deltas.chapters, 9999);
+    const dJournal = clampActivityInt(deltas.journalEntries, 999);
+    const dFinished = clampActivityInt(deltas.booksFinished, 99);
+    const dSessions = clampActivityInt(deltas.sessions, 99);
+    if (dChapters + dJournal + dFinished + dSessions <= 0) return null;
+
+    const docPath = `users/${uid}/activity/${cleanDate}`;
+    const ref = doc(db, 'users', uid, 'activity', cleanDate);
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const prev = snap.data() || {};
+        const next = {
+          chapters: clampActivityInt((prev.chapters || 0) + dChapters, 9999),
+          journalEntries: clampActivityInt((prev.journalEntries || 0) + dJournal, 999),
+          booksFinished: clampActivityInt((prev.booksFinished || 0) + dFinished, 99),
+          sessions: clampActivityInt((prev.sessions || 0) + dSessions, 99),
+          updatedAt: serverTimestamp(),
+        };
+        await updateDoc(ref, next);
+        return { date: cleanDate, ...next };
+      }
+      const created = {
+        date: cleanDate,
+        ownerId: uid,
+        chapters: dChapters,
+        journalEntries: dJournal,
+        booksFinished: dFinished,
+        sessions: dSessions,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(ref, created);
+      return created;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, docPath);
+    }
+  }
+
+  async function mergeActivityBatch(uid, activityMap) {
+    if (!activityMap || typeof activityMap !== 'object') return;
+    const entries = Object.entries(activityMap)
+      .filter(([key, val]) => DATE_KEY_RE.test(key) && val && typeof val === 'object')
+      .slice(-200);
+    if (!entries.length) return;
+    const colPath = `users/${uid}/activity`;
+    try {
+      const batch = writeBatch(db);
+      let count = 0;
+      entries.forEach(([key, val]) => {
+        const chapters = clampActivityInt(val.chapters, 9999);
+        const journalEntries = clampActivityInt(val.journalEntries, 999);
+        const booksFinished = clampActivityInt(val.booksFinished, 99);
+        const sessions = clampActivityInt(val.sessions, 99);
+        if (chapters + journalEntries + booksFinished + sessions <= 0) return;
+        batch.set(doc(db, 'users', uid, 'activity', key), {
+          date: key,
+          ownerId: uid,
+          chapters,
+          journalEntries,
+          booksFinished,
+          sessions,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        count += 1;
+      });
+      if (count > 0) {
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, colPath);
+    }
+  }
+
   return {
     auth,
     db,
@@ -1624,5 +1752,8 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     createQuotesBatch,
     updateQuote,
     deleteQuote,
+    subscribeUserActivity,
+    logActivityDay,
+    mergeActivityBatch,
   };
 }

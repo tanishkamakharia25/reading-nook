@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./style.css?v=20261130g">
-    <link rel="modulepreload" href="./firebase-browser.js?v=20261130g">
-    <link rel="modulepreload" href="./firebase-core.js?v=20261130g">
+    <link rel="stylesheet" href="./style.css?v=20261202a">
+    <link rel="modulepreload" href="./firebase-browser.js?v=20261202a">
+    <link rel="modulepreload" href="./firebase-core.js?v=20261202a">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -31,6 +31,13 @@
             </nav>
 
             <div class="top-actions" id="auth-top-slot">
+                <button type="button" class="streak-trigger" id="streak-trigger-btn" onclick="scrollToActivityHeatmap()" title="Daily reading streak — click to view your reading rhythm" aria-label="Daily reading streak: 0 days">
+                    <svg class="streak-flame-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path class="streak-flame-outer" d="M10.4 2.4C10.9 5.1 9.1 6.8 8.3 8.1C7.4 6.9 7.3 5.5 7.3 5.5C5.2 7.1 4.1 9.4 4.1 11.7C4.1 15.1 6.7 17.6 10 17.6C13.3 17.6 15.9 15.1 15.9 11.7C15.9 7.8 13.4 4.4 10.4 2.4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                        <path class="streak-flame-inner" d="M10.1 10.3C10.1 11.7 9 12.6 8.5 13.4C8.1 14 8.3 15.3 10 15.3C11.6 15.3 12.2 14.1 12.2 13C12.2 11.6 11 10.9 10.1 10.3Z" fill="currentColor"/>
+                    </svg>
+                    <span id="header-streak-count" class="mono-num">0</span>
+                </button>
                 <button type="button" class="profile-trigger" id="profile-trigger-btn" onclick="openProfileModal()" title="Customize name and avatar" aria-label="Customize name and avatar">
                     <span class="account-avatar" id="account-avatar" aria-hidden="true"></span>
                     <span class="account-name" id="account-name">Reader</span>
@@ -66,6 +73,7 @@
                         <span>Reading Mode</span>
                     </button>
                     <button type="button" class="btn-secondary btn-compact" onclick="openQuoteVault()">Quote Cards</button>
+                    <button type="button" class="btn-secondary btn-compact" onclick="openWrappedModal()">Wrap-Up</button>
                     <button type="button" class="btn-secondary btn-compact" onclick="shareShelf()">Share Favorites</button>
                     <div class="theme-picker-wrap" id="theme-picker-wrap">
                         <button type="button" class="btn-secondary btn-compact theme-trigger-btn" id="theme-menu-btn" aria-haspopup="menu" aria-expanded="false" onclick="toggleThemeMenu(event)">
@@ -160,6 +168,7 @@
                     <div class="segmented-tabs release-view-tabs" role="tablist" aria-label="Release schedule view">
                         <button type="button" role="tab" class="tab-btn active" id="release-tab-today" data-release-view="today" aria-selected="true" onclick="setReleaseScheduleView('today')">Today</button>
                         <button type="button" role="tab" class="tab-btn" id="release-tab-week" data-release-view="week" aria-selected="false" onclick="setReleaseScheduleView('week')">Week</button>
+                        <button type="button" role="tab" class="tab-btn" id="release-tab-hiatus" data-release-view="hiatus" aria-selected="false" onclick="setReleaseScheduleView('hiatus')">Hiatus <span id="release-hiatus-count" class="mono-num"></span></button>
                     </div>
                 </div>
             </div>
@@ -169,6 +178,46 @@
         <!-- Current-Year Format Distribution (Recharts) -->
         <section id="format-distribution-section" class="format-chart-section" aria-label="Format distribution read this year">
             <div id="format-distribution-root"></div>
+        </section>
+
+        <!-- Reading Activity Heatmap & Daily Streak -->
+        <section id="activity-heatmap-section" class="activity-heatmap-section" aria-label="Reading activity heatmap">
+            <div class="heatmap-head">
+                <div class="heatmap-heading-group">
+                    <h2 class="heatmap-title">reading rhythm.</h2>
+                    <div id="heatmap-summary-meta" class="heatmap-summary-meta">Log a chapter or journal note to spark your daily streak.</div>
+                </div>
+                <div class="heatmap-head-actions">
+                    <button type="button" class="btn-secondary btn-compact" onclick="openWrappedModal()">Wrap-Up Card</button>
+                </div>
+            </div>
+            <div class="heatmap-scroll">
+                <div id="activity-heatmap-months" class="heatmap-months-row" aria-hidden="true"></div>
+                <div class="heatmap-matrix-wrap">
+                    <div class="heatmap-weekdays-col" aria-hidden="true">
+                        <span>Mon</span>
+                        <span></span>
+                        <span>Wed</span>
+                        <span></span>
+                        <span>Fri</span>
+                        <span></span>
+                        <span>Sun</span>
+                    </div>
+                    <div id="activity-heatmap-grid" class="heatmap-grid" role="grid" aria-label="Last 26 weeks of reading activity"></div>
+                </div>
+            </div>
+            <div class="heatmap-footer">
+                <div id="activity-heatmap-caption" class="heatmap-caption">Hover or tap any day to inspect chapters &amp; journal activity.</div>
+                <div class="heatmap-legend" aria-label="Activity intensity scale">
+                    <span>Less</span>
+                    <span class="heatmap-swatch lvl-0" aria-hidden="true"></span>
+                    <span class="heatmap-swatch lvl-1" aria-hidden="true"></span>
+                    <span class="heatmap-swatch lvl-2" aria-hidden="true"></span>
+                    <span class="heatmap-swatch lvl-3" aria-hidden="true"></span>
+                    <span class="heatmap-swatch lvl-4" aria-hidden="true"></span>
+                    <span>More</span>
+                </div>
+            </div>
         </section>
 
         <!-- Two-Column Workspace -->
@@ -243,6 +292,11 @@
                                 <label class="weekday-opt"><input type="checkbox" name="composer-update-day" value="sat" onchange="syncWeekdayOptionState(this)"><span>Sat</span></label>
                                 <label class="weekday-opt"><input type="checkbox" name="composer-update-day" value="sun" onchange="syncWeekdayOptionState(this)"><span>Sun</span></label>
                             </div>
+                        </div>
+
+                        <div id="composer-hiatus-note-group" class="field-group hidden">
+                            <label for="composer-hiatus-note" class="field-label">Hiatus note <span class="field-opt">(optional)</span></label>
+                            <input type="text" id="composer-hiatus-note" placeholder="e.g. Paused after S2 finale — returning Spring" autocomplete="off" maxlength="140">
                         </div>
 
                         <div class="field-group">
@@ -696,6 +750,11 @@
                         <label class="weekday-opt"><input type="checkbox" name="edit-update-day" value="sat" onchange="syncWeekdayOptionState(this)"><span>Sat</span></label>
                         <label class="weekday-opt"><input type="checkbox" name="edit-update-day" value="sun" onchange="syncWeekdayOptionState(this)"><span>Sun</span></label>
                     </div>
+                </div>
+
+                <div id="edit-hiatus-note-group" class="field-group hidden">
+                    <label for="edit-hiatus-note" class="field-label">Hiatus note <span class="field-opt">(optional)</span></label>
+                    <input type="text" id="edit-hiatus-note" placeholder="e.g. Paused after S2 finale — returning Spring" autocomplete="off" maxlength="140">
                 </div>
 
                 <div class="field-row-2" id="edit-progress-fields">
@@ -1197,6 +1256,69 @@
         </div>
     </div>
 
+    <!-- Monthly & Yearly Reading Wrap-Up Studio Modal -->
+    <div id="wrapped-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="wrapped-modal-title" onclick="handleOverlayClick(event, 'wrapped')">
+        <div class="modal-card modal-wrapped">
+            <div class="modal-header">
+                <h3 id="wrapped-modal-title" class="modal-title">reading wrap-up.</h3>
+                <button type="button" class="modal-close" onclick="closeWrappedModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="modal-subtitle">Generate a quiet, editorial summary card of your reading month or year to keep or share.</p>
+
+            <div class="wrapped-studio-grid">
+                <div class="wrapped-controls-col">
+                    <div class="field-group">
+                        <span class="field-label">Timeframe</span>
+                        <div class="segmented-tabs wrapped-period-tabs" role="tablist" aria-label="Wrap-up timeframe">
+                            <button type="button" role="tab" class="tab-btn active" id="wrapped-tab-month" data-wrapped-period="month" aria-selected="true" onclick="setWrappedPeriodMode('month')">Monthly</button>
+                            <button type="button" role="tab" class="tab-btn" id="wrapped-tab-year" data-wrapped-period="year" aria-selected="false" onclick="setWrappedPeriodMode('year')">Yearly</button>
+                        </div>
+                    </div>
+
+                    <div class="field-row-2 wrapped-date-row">
+                        <div class="field-group" id="wrapped-month-group">
+                            <label for="wrapped-month-select" class="field-label">Month</label>
+                            <select id="wrapped-month-select" onchange="renderWrappedPreview()"></select>
+                        </div>
+                        <div class="field-group">
+                            <label for="wrapped-year-select" class="field-label">Year</label>
+                            <select id="wrapped-year-select" onchange="renderWrappedPreview()"></select>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <span class="field-label">Card style</span>
+                        <div id="wrapped-style-picker" class="quote-style-picker" role="radiogroup" aria-label="Wrap-up card style">
+                            <button type="button" role="radio" class="quote-style-btn active" data-wrapped-style="linen" aria-checked="true" onclick="selectWrappedCardStyle('linen')"><span class="quote-style-swatch" style="background:#FAF7F5;border-color:#B86B82"></span><span>Linen</span></button>
+                            <button type="button" role="radio" class="quote-style-btn" data-wrapped-style="parchment" aria-checked="false" onclick="selectWrappedCardStyle('parchment')"><span class="quote-style-swatch" style="background:#F5EFE4;border-color:#9E5338"></span><span>Parchment</span></button>
+                            <button type="button" role="radio" class="quote-style-btn" data-wrapped-style="botanical" aria-checked="false" onclick="selectWrappedCardStyle('botanical')"><span class="quote-style-swatch" style="background:#EFF3EE;border-color:#4B755D"></span><span>Botanical</span></button>
+                            <button type="button" role="radio" class="quote-style-btn" data-wrapped-style="rose" aria-checked="false" onclick="selectWrappedCardStyle('rose')"><span class="quote-style-swatch" style="background:#F8EFF2;border-color:#9E4E68"></span><span>Rose</span></button>
+                            <button type="button" role="radio" class="quote-style-btn" data-wrapped-style="candlelight" aria-checked="false" onclick="selectWrappedCardStyle('candlelight')"><span class="quote-style-swatch" style="background:#1A1512;border-color:#DDA15E"></span><span>Candlelight</span></button>
+                            <button type="button" role="radio" class="quote-style-btn" data-wrapped-style="midnight" aria-checked="false" onclick="selectWrappedCardStyle('midnight')"><span class="quote-style-swatch" style="background:#16131C;border-color:#E4A3B6"></span><span>Midnight</span></button>
+                        </div>
+                    </div>
+
+                    <p id="wrapped-helper-note" class="wrapped-helper-note"></p>
+
+                    <div class="wrapped-export-actions">
+                        <button type="button" id="wrapped-export-btn" class="btn-primary" onclick="exportWrappedCard()">Download PNG</button>
+                        <button type="button" class="btn-secondary" onclick="copyWrappedSummary()">Copy Summary</button>
+                    </div>
+                </div>
+
+                <div class="wrapped-preview-col">
+                    <div class="wrapped-preview-stage">
+                        <div id="wrapped-card-preview" class="wrapped-card-canvas theme-linen"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Full-Screen Zero-Scroll Serene Reading Sanctuary -->
     <div id="reading-mode-overlay" class="reading-mode-overlay" data-rm-theme="paper" role="dialog" aria-modal="true" aria-label="Reading Mode">
         <div class="rm-ambient-glow" aria-hidden="true"></div>
@@ -1484,8 +1606,8 @@
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="./public/firebase-client.js?v=20261130g"></script>
-    <script src="./public/format-chart.js?v=20261130g"></script>
-    <script src="./app.js?v=20261130g"></script>
+    <script src="./public/firebase-client.js?v=20261202a"></script>
+    <script src="./public/format-chart.js?v=20261202a"></script>
+    <script src="./app.js?v=20261202a"></script>
 </body>
 </html>

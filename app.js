@@ -211,6 +211,13 @@ const MILESTONES_STORAGE_KEY = 'nookBookMilestones';
 const READ_VIEW_KEY = 'nookReadShelfView';
 const QUOTES_STORAGE_KEY = 'nookQuoteVaultV1';
 const CALENDAR_MODE_KEY = 'nookReleaseCalendarMode';
+const ACTIVITY_STORAGE_KEY = 'nookActivityLogV1';
+
+const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+];
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const WEEKDAYS = [
     { code: 'mon', short: 'Mon', full: 'Monday', jsDay: 1 },
@@ -240,14 +247,23 @@ const QUOTE_CARD_RATIOS = {
 
 let library = loadLibrary();
 let quotes = loadGuestQuotes();
+let activityLog = loadGuestActivityLog();
 let unsubscribeFirestoreQuotes = null;
+let unsubscribeFirestoreActivity = null;
 let isMigratingLocalQuotes = false;
+let isMigratingLocalActivity = false;
 let releaseScheduleView = 'today';
 let releaseCalendarMode = loadReleaseCalendarMode();
 let editingQuoteId = null;
 let activeQuoteStyle = 'linen';
 let activeQuoteRatio = 'square';
 let activeQuoteTab = 'studio';
+let wrappedPeriodMode = 'month';
+let wrappedStyle = 'linen';
+let wrappedYear = new Date().getFullYear();
+let wrappedMonth = new Date().getMonth();
+let heatmapHighlightTimer = null;
+let readingSessionLoggedCurrent = false;
 let currentBookId = null;
 let editingBookId = null;
 let journalBookId = null;
@@ -634,8 +650,11 @@ function handleComposerReleaseChange() {
     const format = document.getElementById('book-format')?.value || 'novel';
     const releaseStatus = document.getElementById('release-status')?.value || 'ongoing';
     const updateDaysGroup = document.getElementById('composer-update-days-group');
+    const hiatusNoteGroup = document.getElementById('composer-hiatus-note-group');
     const showDays = format !== 'novel' && releaseStatus === 'ongoing';
+    const showHiatusNote = format !== 'novel' && releaseStatus === 'hiatus';
     if (updateDaysGroup) updateDaysGroup.classList.toggle('hidden', !showDays);
+    if (hiatusNoteGroup) hiatusNoteGroup.classList.toggle('hidden', !showHiatusNote);
 }
 
 function handleComposerFormatChange() {
@@ -1568,6 +1587,10 @@ async function stepBookProgress(bookId, delta = 1) {
         updateUI({ persist: true });
     }
 
+    if (nextVal > current) {
+        recordReadingActivity({ chapters: nextVal - current });
+    }
+
     if (readingModeOpen && readingModeBookId === bookId) {
         renderReadingModeBook();
     }
@@ -1620,6 +1643,9 @@ async function addBook() {
     const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
         ? getCheckedUpdateDays('composer-update-day')
         : [];
+    const hiatusNote = format !== 'novel' && releaseStatus === 'hiatus'
+        ? (document.getElementById('composer-hiatus-note')?.value || '').trim().slice(0, 140)
+        : '';
     const shopUrl = customUrl || getDefaultBookLink(title, author, format);
 
     const defaultGenre = format === 'novel' ? 'Literary Fiction' : 'Fantasy';
@@ -1632,6 +1658,7 @@ async function addBook() {
         isSeries,
         releaseStatus,
         updateDays,
+        hiatusNote,
         progressCurrent: 0,
         progressTotal,
         cover,
@@ -1659,6 +1686,8 @@ async function addBook() {
     authorInput.value = '';
     customUrlInput.value = '';
     if (seriesCheck) seriesCheck.checked = false;
+    const composerHiatusInput = document.getElementById('composer-hiatus-note');
+    if (composerHiatusInput) composerHiatusInput.value = '';
     setCheckedUpdateDays('composer-update-day', []);
     document.querySelectorAll('input[name="genre"]').forEach(cb => {
         cb.checked = false;
@@ -1959,6 +1988,8 @@ async function confirmRating() {
     const book = library.find(b => b.id === bookId);
     const ratingVal = normalizeHalfStar(selectedModalRating) || 5;
 
+    const wasAlreadyRead = book?.status === 'read';
+
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
             await window.ReadingNookFirebase.updateBookRating(currentUser.id, bookId, ratingVal, note, {
@@ -1968,6 +1999,9 @@ async function confirmRating() {
         } catch (err) {
             showToast(formatSyncError(err));
             return;
+        }
+        if (!wasAlreadyRead) {
+            recordReadingActivity({ booksFinished: 1 });
         }
         closeRatingModal();
         if (book) {
@@ -1989,6 +2023,9 @@ async function confirmRating() {
             }
             : b
     );
+    if (!wasAlreadyRead) {
+        recordReadingActivity({ booksFinished: 1 });
+    }
     closeRatingModal();
     updateUI({ persist: true });
     if (book) {
@@ -2125,6 +2162,8 @@ function openEditModal(bookId) {
     document.getElementById('edit-finished-date').value = normalizeIsoDateInput(book.finishedDate);
     document.getElementById('edit-reread-count').value = book.rereadCount ? String(book.rereadCount) : '0';
     document.getElementById('edit-shop-url').value = book.shopUrl || '';
+    const editHiatusNoteInput = document.getElementById('edit-hiatus-note');
+    if (editHiatusNoteInput) editHiatusNoteInput.value = book.hiatusNote || '';
     setCheckedUpdateDays('edit-update-day', book.updateDays);
 
     updateEditProgressVisibility();
@@ -2192,6 +2231,7 @@ function updateEditProgressVisibility() {
     const releaseGroup = document.getElementById('edit-release-group');
     const seriesGroup = document.getElementById('edit-series-group');
     const updateDaysGroup = document.getElementById('edit-update-days-group');
+    const hiatusNoteGroup = document.getElementById('edit-hiatus-note-group');
     const progressFields = document.getElementById('edit-progress-fields');
     const curLabel = document.getElementById('edit-progress-current-label');
     const totLabel = document.getElementById('edit-progress-total-label');
@@ -2199,6 +2239,7 @@ function updateEditProgressVisibility() {
     if (releaseGroup) releaseGroup.classList.toggle('hidden', isNovel);
     if (seriesGroup) seriesGroup.classList.toggle('hidden', !isNovel);
     if (updateDaysGroup) updateDaysGroup.classList.toggle('hidden', isNovel || releaseStatus !== 'ongoing');
+    if (hiatusNoteGroup) hiatusNoteGroup.classList.toggle('hidden', isNovel || releaseStatus !== 'hiatus');
 
     const showProgress = !isNovel || isSeries;
     if (progressFields) progressFields.classList.toggle('hidden', !showProgress);
@@ -2277,15 +2318,20 @@ async function handleEditBookSubmit(event) {
         .map(cb => cb.value)
         .slice(0, 6);
 
+    const prevProgressCurrent = Math.max(0, Math.floor(Number(book.progressCurrent) || 0));
     const updateDays = format !== 'novel' && releaseStatus === 'ongoing'
         ? getCheckedUpdateDays('edit-update-day')
         : [];
+    const hiatusNote = format !== 'novel' && releaseStatus === 'hiatus'
+        ? (document.getElementById('edit-hiatus-note')?.value || '').trim().slice(0, 140)
+        : '';
 
     const updates = {
         format,
         isSeries,
         releaseStatus,
         updateDays,
+        hiatusNote,
         progressCurrent,
         progressTotal,
         startedDate,
@@ -2305,6 +2351,9 @@ async function handleEditBookSubmit(event) {
         } else {
             library = library.map(b => (b.id === book.id ? { ...b, ...updates } : b));
             updateUI({ persist: true });
+        }
+        if (tracksProgress && progressCurrent > prevProgressCurrent) {
+            recordReadingActivity({ chapters: progressCurrent - prevProgressCurrent });
         }
         closeEditModal();
         if (readingModeOpen && readingModeBookId === book.id) {
@@ -2789,6 +2838,10 @@ async function handleJournalSubmit(event) {
             renderJournalEntries();
         }
 
+        if (!isEditing) {
+            recordReadingActivity({ journalEntries: 1 });
+        }
+
         resetJournalComposer();
         renderJournalEntries();
         showToast(isEditing ? 'Journal entry updated.' : 'Saved to reading journal.');
@@ -3241,6 +3294,7 @@ async function handleProgressPromptSubmit(event) {
     const progressCurrent = Math.max(0, Math.min(99999, Math.floor(Number(document.getElementById('prompt-current').value) || 0)));
     const progressTotal = Math.max(0, Math.min(99999, Math.floor(Number(document.getElementById('prompt-total').value) || 0)));
 
+    const prevProgressCurrent = Math.max(0, Math.floor(Number(book.progressCurrent) || 0));
     const updates = { progressCurrent, progressTotal };
     if (moveToReading) updates.status = 'reading';
 
@@ -3251,6 +3305,9 @@ async function handleProgressPromptSubmit(event) {
         } else {
             library = library.map(b => (b.id === book.id ? { ...b, ...updates } : b));
             updateUI({ persist: true });
+        }
+        if (progressCurrent > prevProgressCurrent) {
+            recordReadingActivity({ chapters: progressCurrent - prevProgressCurrent });
         }
         closeProgressPrompt();
         if (readingModeOpen && readingModeBookId === book.id) {
@@ -3281,6 +3338,7 @@ function handleOverlayClick(event, type) {
     if (type === 'cover') closeCoverPicker();
     if (type === 'progress') closeProgressPrompt();
     if (type === 'quotes') closeQuoteVault();
+    if (type === 'wrapped') closeWrappedModal();
 }
 
 document.addEventListener('keydown', event => {
@@ -3289,7 +3347,7 @@ document.addEventListener('keydown', event => {
 
     if (event.key === 'Escape') {
         closeThemeMenu();
-        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay'];
+        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay', 'wrapped-overlay'];
         const anyModalOpen = modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'));
         closeRatingModal();
         closeConfirmModal();
@@ -3302,6 +3360,7 @@ document.addEventListener('keydown', event => {
         closeCoverPicker();
         closeProgressPrompt();
         closeQuoteVault();
+        closeWrappedModal();
         if (!anyModalOpen && bookDrawerOpen) {
             closeBookDrawer();
             return;
@@ -3317,7 +3376,7 @@ document.addEventListener('keydown', event => {
     }
 
     if (!readingModeOpen || isTyping) return;
-    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay'];
+    const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay', 'wrapped-overlay'];
     if (modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'))) return;
 
     if (event.code === 'Space' && !bookDrawerOpen && !soundDrawerOpen) {
@@ -3539,6 +3598,10 @@ function stopFirestoreSync() {
         unsubscribeFirestoreQuotes();
         unsubscribeFirestoreQuotes = null;
     }
+    if (typeof unsubscribeFirestoreActivity === 'function') {
+        unsubscribeFirestoreActivity();
+        unsubscribeFirestoreActivity = null;
+    }
     stopBookJournalSubscription();
     stopBookLoreSubscription();
     stopBookMilestonesSubscription();
@@ -3550,7 +3613,7 @@ let authLifecycleHooksBound = false;
 let authRestoreInProgress = false;
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js?v=20261130g')
+    return import('./firebase-browser.js?v=20261202a')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -3613,10 +3676,11 @@ async function activateSignedInGoogleUser(fbUser) {
         return;
     }
 
-    // Capture any guest books, custom genres, and saved quotes before switching to Firestore
+    // Capture any guest books, custom genres, saved quotes, and reading activity before switching to Firestore
     const guestBooks = authProvider === null ? loadLibrary() : [];
     const guestCustomGenres = authProvider === null ? loadGuestCustomGenres() : [];
     const guestQuotes = authProvider === null ? loadGuestQuotes() : [];
+    const guestActivity = authProvider === null ? loadGuestActivityLog() : {};
 
     authToken = null;
     authProvider = 'google';
@@ -3718,6 +3782,40 @@ async function activateSignedInGoogleUser(fbUser) {
             },
             () => {
                 // Keep UI resilient if quote subscription encounters transient error
+            }
+        );
+    }
+
+    if (typeof window.ReadingNookFirebase.subscribeUserActivity === 'function') {
+        let checkedActivityMigration = false;
+        unsubscribeFirestoreActivity = window.ReadingNookFirebase.subscribeUserActivity(
+            fbUser.uid,
+            async remoteActivity => {
+                activityLog = normalizeActivityMapLocal(remoteActivity);
+                renderHeaderStreak();
+                renderActivityHeatmap();
+                if (document.getElementById('wrapped-overlay')?.classList.contains('is-open')) {
+                    renderWrappedPreview();
+                }
+
+                const hasGuestActivity = Object.keys(guestActivity || {}).length > 0;
+                const hasRemoteActivity = Object.keys(activityLog).length > 0;
+                if (!checkedActivityMigration && !hasRemoteActivity && hasGuestActivity && !isMigratingLocalActivity && typeof window.ReadingNookFirebase.mergeActivityBatch === 'function') {
+                    checkedActivityMigration = true;
+                    isMigratingLocalActivity = true;
+                    try {
+                        await window.ReadingNookFirebase.mergeActivityBatch(fbUser.uid, guestActivity);
+                    } catch {
+                        // Non-fatal activity migration fallback
+                    } finally {
+                        isMigratingLocalActivity = false;
+                    }
+                } else {
+                    checkedActivityMigration = true;
+                }
+            },
+            () => {
+                // Keep UI resilient if activity subscription encounters transient error
             }
         );
     }
@@ -4027,6 +4125,7 @@ function clearClientSession() {
     currentUser = null;
     customGenres = loadGuestCustomGenres();
     quotes = loadGuestQuotes();
+    activityLog = loadGuestActivityLog();
     updateAuthUI();
     library = loadLibrary();
     refreshAllGenrePickers();
@@ -4065,13 +4164,17 @@ async function handleAuthSubmit(event) {
         }
 
         const guestQuotesBeforeLogin = authProvider === null ? loadGuestQuotes() : [];
+        const guestActivityBeforeLogin = authProvider === null ? loadGuestActivityLog() : {};
         stopFirestoreSync();
         authProvider = 'email';
         authToken = data.token;
         currentUser = data.user;
         customGenres = normalizeCustomGenresList(data.user?.customGenres);
         library = Array.isArray(data.books) ? data.books : [];
-        await loadEmailQuotes(authMode === 'register' ? guestQuotesBeforeLogin : []);
+        await Promise.all([
+            loadEmailQuotes(authMode === 'register' ? guestQuotesBeforeLogin : []),
+            loadEmailActivityLog(authMode === 'register' ? guestActivityBeforeLogin : null)
+        ]);
 
         closeAuthModal();
         updateAuthUI();
@@ -4203,6 +4306,7 @@ function handleCoverError(imgEl) {
 
 function buildBookActionsHtml(book) {
     const buttons = [];
+    const format = getBookFormat(book);
 
     if (book.status === 'tbr') {
         buttons.push(`<button type="button" class="card-btn card-btn-primary" onclick="moveStatus(${book.id}, 'reading')">Start Reading</button>`);
@@ -4219,6 +4323,11 @@ function buildBookActionsHtml(book) {
         buttons.push(`<button type="button" class="card-btn" onclick="moveStatus(${book.id}, 'tbr')">Back to TBR</button>`);
     }
 
+    if (format !== 'novel' && (book.status === 'reading' || book.status === 'tbr') && (book.releaseStatus === 'ongoing' || book.releaseStatus === 'hiatus')) {
+        const isHiatus = book.releaseStatus === 'hiatus';
+        buttons.push(`<button type="button" class="card-btn card-btn-hiatus ${isHiatus ? 'is-hiatus' : ''}" onclick="toggleBookHiatus(${book.id})" title="${isHiatus ? 'Resume ongoing schedule' : 'Mark this title as on hiatus'}">${isHiatus ? 'Resume' : 'Hiatus'}</button>`);
+    }
+
     buttons.push(`
         <button type="button" class="card-btn card-btn-icon" onclick="openEditModal(${book.id})" aria-label="Edit details for ${escapeHtml(book.title)}" title="Edit format, series &amp; genres">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -4227,7 +4336,6 @@ function buildBookActionsHtml(book) {
         </button>
     `);
 
-    const format = getBookFormat(book);
     const safeShopUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title || '', book.author || '', format);
 
     buttons.push(`
@@ -4361,6 +4469,10 @@ function renderBookCard(book) {
         ? `<div class="book-extra-meta"><span class="book-tropes-label">Tropes:</span><span>${book.tropes.map(escapeHtml).join(' · ')}</span></div>`
         : '';
 
+    const hiatusNoteHtml = format !== 'novel' && book.releaseStatus === 'hiatus' && book.hiatusNote
+        ? `<p class="book-hiatus-note">Hiatus: ${escapeHtml(book.hiatusNote)}</p>`
+        : '';
+
     const noteHtml = book.note
         ? `<p class="book-note">"${escapeHtml(book.note)}"</p>`
         : '';
@@ -4381,6 +4493,7 @@ function renderBookCard(book) {
                 ${progressHtml}
                 ${extraDatesHtml}
                 ${tropesHtml}
+                ${hiatusNoteHtml}
                 ${noteHtml}
             </div>
             <div class="book-actions">
@@ -4572,9 +4685,14 @@ function updateUI({ persist = false } = {}) {
     renderGenreLegend();
     renderReleaseSchedule();
     renderFormatDistributionChart();
+    renderHeaderStreak();
+    renderActivityHeatmap();
 
     if (document.getElementById('quotes-overlay')?.classList.contains('is-open')) {
         populateQuoteBookSelects();
+    }
+    if (document.getElementById('wrapped-overlay')?.classList.contains('is-open')) {
+        renderWrappedPreview();
     }
 
     if (readingModeOpen) {
@@ -6199,6 +6317,7 @@ function toggleReadingTimer() {
                 readingTimerSeconds = 0;
                 renderReadingTimerDisplay();
                 pauseReadingTimer();
+                recordReadingActivity({ sessions: 1 });
                 showToast('Session complete — hope you enjoyed your chapter.');
                 return;
             }
@@ -6211,10 +6330,16 @@ function toggleReadingTimer() {
 }
 
 function pauseReadingTimer() {
+    const wasOpenSessionReady = readingTimerRunning && readingTimerPresetMin === 0 && readingTimerSeconds >= 60 && !readingSessionLoggedCurrent;
     readingTimerRunning = false;
     clearInterval(readingTimerInterval);
     readingTimerInterval = null;
     clearTimeout(sessionControlsTimer);
+
+    if (wasOpenSessionReady) {
+        readingSessionLoggedCurrent = true;
+        recordReadingActivity({ sessions: 1 });
+    }
 
     const overlay = document.getElementById('reading-mode-overlay');
     overlay?.classList.remove('is-session-active', 'is-controls-revealed');
@@ -6227,6 +6352,7 @@ function pauseReadingTimer() {
 
 function resetReadingTimer() {
     pauseReadingTimer();
+    readingSessionLoggedCurrent = false;
     readingTimerSeconds = readingTimerPresetMin > 0 ? readingTimerPresetMin * 60 : 0;
     renderReadingTimerDisplay();
 }
@@ -6274,8 +6400,41 @@ function getOngoingSerializedTitles() {
     });
 }
 
+function getHiatusSerializedTitles() {
+    return library.filter(book => {
+        const format = getBookFormat(book);
+        return format !== 'novel'
+            && book.releaseStatus === 'hiatus'
+            && book.status !== 'dnf';
+    });
+}
+
+async function toggleBookHiatus(bookId) {
+    const book = library.find(b => b.id === bookId);
+    if (!book || getBookFormat(book) === 'novel') return;
+
+    const nextRelease = book.releaseStatus === 'hiatus' ? 'ongoing' : 'hiatus';
+    const updates = { releaseStatus: nextRelease };
+
+    if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
+        try {
+            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, bookId, updates);
+        } catch (err) {
+            showToast(formatSyncError(err));
+            return;
+        }
+    } else {
+        library = library.map(b => (b.id === bookId ? { ...b, ...updates } : b));
+        updateUI({ persist: true });
+    }
+
+    showToast(nextRelease === 'hiatus'
+        ? `Marked "${book.title}" as on hiatus.`
+        : `Resumed "${book.title}" as ongoing.`);
+}
+
 function setReleaseScheduleView(view) {
-    releaseScheduleView = view === 'week' ? 'week' : 'today';
+    releaseScheduleView = view === 'week' || view === 'hiatus' ? view : 'today';
     document.querySelectorAll('[data-release-view]').forEach(btn => {
         const active = btn.dataset.releaseView === releaseScheduleView;
         btn.classList.toggle('active', active);
@@ -6288,14 +6447,20 @@ function renderReleaseSchedule() {
     const section = document.getElementById('release-schedule-section');
     const metaEl = document.getElementById('release-schedule-meta');
     const bodyEl = document.getElementById('release-schedule-body');
+    const hiatusCountEl = document.getElementById('release-hiatus-count');
     if (!section || !bodyEl) return;
 
     const ongoing = getOngoingSerializedTitles();
+    const hiatus = getHiatusSerializedTitles();
     const shouldShow = releaseCalendarMode === 'always'
-        || (releaseCalendarMode === 'auto' && ongoing.length > 0);
+        || (releaseCalendarMode === 'auto' && (ongoing.length > 0 || hiatus.length > 0));
 
     section.classList.toggle('hidden', !shouldShow);
     if (!shouldShow) return;
+
+    if (hiatusCountEl) {
+        hiatusCountEl.textContent = hiatus.length > 0 ? `(${hiatus.length})` : '';
+    }
 
     const todayCode = getTodayWeekdayCode();
     const todayMeta = WEEKDAYS.find(d => d.code === todayCode) || WEEKDAYS[0];
@@ -6304,18 +6469,68 @@ function renderReleaseSchedule() {
     const todayDrops = scheduled.filter(b => normalizeUpdateDays(b.updateDays).includes(todayCode));
 
     if (metaEl) {
-        if (!ongoing.length) {
+        if (releaseScheduleView === 'hiatus') {
+            metaEl.textContent = hiatus.length
+                ? `${hiatus.length} serialized ${hiatus.length === 1 ? 'title' : 'titles'} paused on hiatus`
+                : 'No titles currently on hiatus';
+        } else if (!ongoing.length && hiatus.length > 0) {
+            metaEl.textContent = `${todayMeta.full} · ${hiatus.length} on hiatus`;
+        } else if (!ongoing.length) {
             metaEl.textContent = `${todayMeta.full} · No ongoing comics or webnovels tracked yet`;
         } else if (todayDrops.length > 0) {
-            metaEl.textContent = `${todayMeta.full} · ${todayDrops.length} ${todayDrops.length === 1 ? 'title updates' : 'titles update'} today`;
+            metaEl.textContent = `${todayMeta.full} · ${todayDrops.length} ${todayDrops.length === 1 ? 'title updates' : 'titles update'} today${hiatus.length ? ` · ${hiatus.length} on hiatus` : ''}`;
         } else {
-            metaEl.textContent = `${todayMeta.full} · ${scheduled.length} scheduled across the week`;
+            metaEl.textContent = `${todayMeta.full} · ${scheduled.length} scheduled across the week${hiatus.length ? ` · ${hiatus.length} on hiatus` : ''}`;
         }
     }
 
     let mainHtml = '';
 
-    if (releaseScheduleView === 'today') {
+    if (releaseScheduleView === 'hiatus') {
+        if (hiatus.length > 0) {
+            const rowsHtml = hiatus.map(book => {
+                const format = getBookFormat(book);
+                const formatLabel = getFormatMeta(format).label;
+                const readUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title, book.author, format);
+                const chLabel = book.progressCurrent > 0 ? `Paused at Ch. ${book.progressCurrent}` : 'Not started';
+                const coverTint = getGenreColor((book.genres && book.genres[0]) || 'Fantasy');
+                const safeCover = sanitizeSafeUrl(book.cover);
+                const coverHtml = safeCover
+                    ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+                    : escapeHtml((book.title || '?').charAt(0).toUpperCase());
+                const hiatusNoteHtml = book.hiatusNote
+                    ? `<div class="release-hiatus-note">${escapeHtml(book.hiatusNote)}</div>`
+                    : '';
+
+                return `
+                    <article class="release-hiatus-row">
+                        <div class="release-drop-cover" style="background:${coverTint}" aria-hidden="true">${coverHtml}</div>
+                        <div class="release-drop-info">
+                            <h3 class="release-drop-title" title="${escapeHtml(book.title)}">${escapeHtml(book.title)}</h3>
+                            <div class="release-drop-meta">
+                                <span>${escapeHtml(formatLabel)}</span>
+                                <span class="meta-sep" aria-hidden="true">·</span>
+                                <span class="mono-num">${escapeHtml(chLabel)}</span>
+                            </div>
+                            ${hiatusNoteHtml}
+                        </div>
+                        <div class="release-drop-actions">
+                            <button type="button" class="btn-secondary btn-compact" onclick="toggleBookHiatus(${book.id})" title="Mark back to ongoing">Resume</button>
+                            <button type="button" class="btn-subtle btn-compact" onclick="openEditModal(${book.id})" title="Edit hiatus note">Note</button>
+                            <a href="${escapeHtml(readUrl)}" target="_blank" rel="noopener noreferrer" class="release-read-link">Read ↗</a>
+                        </div>
+                    </article>
+                `;
+            }).join('');
+            mainHtml = `<div class="release-hiatus-list">${rowsHtml}</div>`;
+        } else {
+            mainHtml = `
+                <div class="release-empty-day">
+                    <span>No manhwa, manga, manhua, or webnovels are on hiatus right now. Use the Hiatus button on any ongoing card to park a paused series here.</span>
+                </div>
+            `;
+        }
+    } else if (releaseScheduleView === 'today') {
         if (todayDrops.length > 0) {
             const rowsHtml = todayDrops.map(book => {
                 const format = getBookFormat(book);
@@ -6406,7 +6621,7 @@ function renderReleaseSchedule() {
         mainHtml = `<div class="release-week-grid">${colsHtml}</div>`;
     }
 
-    const unscheduledHtml = unscheduled.length > 0
+    const unscheduledHtml = releaseScheduleView !== 'hiatus' && unscheduled.length > 0
         ? `
             <div class="release-unscheduled">
                 <span>Set update day for:</span>
@@ -6991,6 +7206,796 @@ function deleteSavedQuote(quoteId) {
             }
         }
     );
+}
+
+/* ==========================================================================
+   Daily Reading Streak & 26-Week Activity Heatmap
+   ========================================================================== */
+function getLocalDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function parseLocalDateKey(dateKey) {
+    if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+    const [y, m, d] = dateKey.split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+function shiftLocalDateKey(dateKey, deltaDays) {
+    const dt = parseLocalDateKey(dateKey);
+    if (!dt) return getLocalDateKey();
+    dt.setDate(dt.getDate() + deltaDays);
+    return getLocalDateKey(dt);
+}
+
+function normalizeActivityDayLocal(dateKey, raw) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ''))) return null;
+    const chapters = Math.max(0, Math.min(9999, Math.floor(Number(raw?.chapters) || 0)));
+    const journalEntries = Math.max(0, Math.min(999, Math.floor(Number(raw?.journalEntries) || 0)));
+    const booksFinished = Math.max(0, Math.min(999, Math.floor(Number(raw?.booksFinished) || 0)));
+    const sessions = Math.max(0, Math.min(999, Math.floor(Number(raw?.sessions) || 0)));
+    if (chapters + journalEntries + booksFinished + sessions <= 0) return null;
+    return {
+        date: dateKey,
+        chapters,
+        journalEntries,
+        booksFinished,
+        sessions,
+        updatedAt: Number.isFinite(Number(raw?.updatedAt)) ? Number(raw.updatedAt) : Date.now()
+    };
+}
+
+function normalizeActivityMapLocal(rawMap) {
+    const out = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+    for (const [key, val] of Object.entries(rawMap)) {
+        const clean = normalizeActivityDayLocal(key, val);
+        if (clean) out[key] = clean;
+    }
+    return out;
+}
+
+function loadGuestActivityLog() {
+    try {
+        const raw = localStorage.getItem(ACTIVITY_STORAGE_KEY);
+        if (!raw) return {};
+        return normalizeActivityMapLocal(JSON.parse(raw));
+    } catch {
+        return {};
+    }
+}
+
+function saveGuestActivityLog() {
+    try {
+        localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(activityLog));
+    } catch {
+        // Ignore storage quota issues
+    }
+}
+
+async function syncEmailActivityLog() {
+    if (authProvider !== 'email' || !authToken) return;
+    try {
+        await fetch('/api/activity', {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${authToken}`
+            },
+            body: JSON.stringify({ activity: activityLog })
+        });
+    } catch {
+        // Non-fatal sync error
+    }
+}
+
+async function loadEmailActivityLog(guestActivityToMerge = null) {
+    if (authProvider !== 'email' || !authToken) return;
+    try {
+        const res = await fetch('/api/activity', {
+            headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        const data = await res.json().catch(() => ({}));
+        const remote = normalizeActivityMapLocal(data?.activity);
+        if (Object.keys(remote).length === 0 && guestActivityToMerge && Object.keys(guestActivityToMerge).length > 0) {
+            activityLog = normalizeActivityMapLocal(guestActivityToMerge);
+            await syncEmailActivityLog();
+        } else {
+            activityLog = remote;
+        }
+    } catch {
+        activityLog = guestActivityToMerge ? normalizeActivityMapLocal(guestActivityToMerge) : {};
+    }
+}
+
+function getEffectiveActivityMap() {
+    const merged = {};
+    for (const [k, v] of Object.entries(activityLog || {})) {
+        merged[k] = { ...v };
+    }
+    // Gently reflect historical finished dates on the heatmap even before chapter logs
+    for (const book of library) {
+        if (book.status !== 'read') continue;
+        const finKey = normalizeIsoDateInput(book.finishedDate);
+        if (!finKey) continue;
+        if (!merged[finKey]) {
+            merged[finKey] = {
+                date: finKey,
+                chapters: 0,
+                journalEntries: 0,
+                booksFinished: 1,
+                sessions: 0,
+                updatedAt: book.finishedAt || Date.now(),
+                inferredOnly: true
+            };
+        } else if (merged[finKey].booksFinished === 0) {
+            merged[finKey] = { ...merged[finKey], booksFinished: 1 };
+        }
+    }
+    return merged;
+}
+
+function isActivityDayActive(entry) {
+    if (!entry) return false;
+    return (entry.chapters || 0) + (entry.journalEntries || 0) + (entry.booksFinished || 0) + (entry.sessions || 0) > 0;
+}
+
+function recordReadingActivity(deltas = {}) {
+    const addChapters = Math.max(0, Math.min(500, Math.floor(Number(deltas.chapters) || 0)));
+    const addJournals = Math.max(0, Math.min(50, Math.floor(Number(deltas.journalEntries) || 0)));
+    const addFinished = Math.max(0, Math.min(50, Math.floor(Number(deltas.booksFinished) || 0)));
+    const addSessions = Math.max(0, Math.min(50, Math.floor(Number(deltas.sessions) || 0)));
+    if (addChapters + addJournals + addFinished + addSessions <= 0) return;
+
+    const todayKey = getLocalDateKey();
+    const prev = activityLog[todayKey] || {
+        date: todayKey,
+        chapters: 0,
+        journalEntries: 0,
+        booksFinished: 0,
+        sessions: 0
+    };
+
+    activityLog = {
+        ...activityLog,
+        [todayKey]: {
+            date: todayKey,
+            chapters: Math.min(9999, (prev.chapters || 0) + addChapters),
+            journalEntries: Math.min(999, (prev.journalEntries || 0) + addJournals),
+            booksFinished: Math.min(999, (prev.booksFinished || 0) + addFinished),
+            sessions: Math.min(999, (prev.sessions || 0) + addSessions),
+            updatedAt: Date.now()
+        }
+    };
+
+    renderHeaderStreak();
+    renderActivityHeatmap();
+    if (document.getElementById('wrapped-overlay')?.classList.contains('is-open')) {
+        renderWrappedPreview();
+    }
+
+    if (authProvider === 'google' && currentUser && typeof window.ReadingNookFirebase?.logActivityDay === 'function') {
+        window.ReadingNookFirebase.logActivityDay(currentUser.id, todayKey, {
+            chapters: addChapters,
+            journalEntries: addJournals,
+            booksFinished: addFinished,
+            sessions: addSessions
+        }).catch(() => {
+            // Non-fatal background sync error
+        });
+    } else if (authProvider === 'email' && authToken) {
+        syncEmailActivityLog();
+    } else {
+        saveGuestActivityLog();
+    }
+}
+
+function computeReadingStreakStats() {
+    const map = getEffectiveActivityMap();
+    const todayKey = getLocalDateKey();
+    const yesterdayKey = shiftLocalDateKey(todayKey, -1);
+
+    const loggedToday = isActivityDayActive(map[todayKey]);
+    let currentStreak = 0;
+    let cursor = loggedToday ? todayKey : (isActivityDayActive(map[yesterdayKey]) ? yesterdayKey : null);
+    while (cursor && isActivityDayActive(map[cursor])) {
+        currentStreak += 1;
+        cursor = shiftLocalDateKey(cursor, -1);
+    }
+
+    const activeKeys = Object.keys(map)
+        .filter(k => isActivityDayActive(map[k]))
+        .sort();
+
+    let longestStreak = 0;
+    let running = 0;
+    let prevKey = null;
+    for (const key of activeKeys) {
+        if (prevKey && shiftLocalDateKey(prevKey, 1) === key) {
+            running += 1;
+        } else {
+            running = 1;
+        }
+        if (running > longestStreak) longestStreak = running;
+        prevKey = key;
+    }
+
+    const cutoffKey = shiftLocalDateKey(todayKey, -181);
+    let activeDays182 = 0;
+    let chapters182 = 0;
+    for (const key of activeKeys) {
+        if (key >= cutoffKey && key <= todayKey) {
+            activeDays182 += 1;
+            chapters182 += map[key]?.chapters || 0;
+        }
+    }
+
+    return {
+        currentStreak,
+        longestStreak,
+        loggedToday,
+        activeDays182,
+        chapters182
+    };
+}
+
+function renderHeaderStreak() {
+    const btn = document.getElementById('streak-trigger-btn');
+    const countEl = document.getElementById('header-streak-count');
+    if (!btn || !countEl) return;
+
+    const stats = computeReadingStreakStats();
+    countEl.textContent = String(stats.currentStreak);
+    btn.classList.toggle('is-active', stats.currentStreak > 0);
+
+    const statusCopy = stats.currentStreak > 0
+        ? (stats.loggedToday
+            ? `${stats.currentStreak}-day reading streak · Active today`
+            : `${stats.currentStreak}-day reading streak · Log a chapter or journal note today to keep it going`)
+        : 'Start a daily reading streak by logging chapter progress or a journal note';
+
+    btn.title = statusCopy;
+    btn.setAttribute('aria-label', statusCopy);
+}
+
+function scrollToActivityHeatmap() {
+    const section = document.getElementById('activity-heatmap-section');
+    if (!section) return;
+    section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    section.classList.add('is-highlighted');
+    clearTimeout(heatmapHighlightTimer);
+    heatmapHighlightTimer = setTimeout(() => {
+        section.classList.remove('is-highlighted');
+    }, 1600);
+}
+
+function getHeatmapIntensityLevel(entry) {
+    if (!entry) return 0;
+    const score = (entry.chapters || 0)
+        + (entry.journalEntries || 0) * 2
+        + (entry.booksFinished || 0) * 3
+        + (entry.sessions || 0) * 2;
+    if (score <= 0) return 0;
+    if (score <= 2) return 1;
+    if (score <= 5) return 2;
+    if (score <= 10) return 3;
+    return 4;
+}
+
+function formatActivityDaySummary(dateKey, entry) {
+    const dt = parseLocalDateKey(dateKey);
+    const dateLabel = dt
+        ? `${MONTH_SHORT_NAMES[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`
+        : dateKey;
+    if (!entry || !isActivityDayActive(entry)) {
+        return `${dateLabel} · No reading logged`;
+    }
+    const parts = [];
+    if (entry.chapters > 0) {
+        parts.push(`${entry.chapters} ${entry.chapters === 1 ? 'chapter' : 'chapters'}`);
+    }
+    if (entry.journalEntries > 0) {
+        parts.push(`${entry.journalEntries} ${entry.journalEntries === 1 ? 'journal note' : 'journal notes'}`);
+    }
+    if (entry.booksFinished > 0) {
+        parts.push(`${entry.booksFinished} ${entry.booksFinished === 1 ? 'book finished' : 'books finished'}`);
+    }
+    if (entry.sessions > 0) {
+        parts.push(`${entry.sessions} ${entry.sessions === 1 ? 'reading session' : 'reading sessions'}`);
+    }
+    return `${dateLabel} · ${parts.join(' · ')}`;
+}
+
+function inspectActivityDay(dateKey) {
+    const captionEl = document.getElementById('activity-heatmap-caption');
+    if (!captionEl) return;
+    const map = getEffectiveActivityMap();
+    captionEl.textContent = formatActivityDaySummary(dateKey, map[dateKey]);
+}
+
+function renderActivityHeatmap() {
+    const gridEl = document.getElementById('activity-heatmap-grid');
+    const monthsEl = document.getElementById('activity-heatmap-months');
+    const summaryEl = document.getElementById('heatmap-summary-meta');
+    if (!gridEl || !monthsEl) return;
+
+    const map = getEffectiveActivityMap();
+    const stats = computeReadingStreakStats();
+    const todayKey = getLocalDateKey();
+
+    if (summaryEl) {
+        if (stats.activeDays182 === 0 && stats.currentStreak === 0) {
+            summaryEl.innerHTML = 'Log chapter progress or add a journal reflection to spark your daily reading streak.';
+        } else {
+            const parts = [
+                `<span class="${stats.currentStreak > 0 ? 'heatmap-summary-accent' : 'heatmap-summary-strong'} mono-num">${stats.currentStreak}-day streak</span>`,
+                `<span class="meta-sep" aria-hidden="true">·</span>`,
+                `<span>Longest <strong class="heatmap-summary-strong mono-num">${stats.longestStreak}d</strong></span>`,
+                `<span class="meta-sep" aria-hidden="true">·</span>`,
+                `<span><strong class="heatmap-summary-strong mono-num">${stats.activeDays182}</strong> active ${stats.activeDays182 === 1 ? 'day' : 'days'} (6 mo)</span>`
+            ];
+            if (stats.chapters182 > 0) {
+                parts.push(`<span class="meta-sep" aria-hidden="true">·</span>`);
+                parts.push(`<span><strong class="heatmap-summary-strong mono-num">${stats.chapters182}</strong> ${stats.chapters182 === 1 ? 'ch' : 'chs'} logged</span>`);
+            }
+            summaryEl.innerHTML = parts.join('');
+        }
+    }
+
+    // Align 26 columns Mon (row 0) through Sun (row 6), ending on the Sunday of the current week
+    const todayDate = parseLocalDateKey(todayKey);
+    const mondayIdx = (todayDate.getDay() + 6) % 7; // Mon=0 ... Sun=6
+    const daysToWeekEnd = 6 - mondayIdx;
+    const endKey = shiftLocalDateKey(todayKey, daysToWeekEnd);
+    const totalDays = 26 * 7;
+    const startKey = shiftLocalDateKey(endKey, -(totalDays - 1));
+
+    const monthLabels = new Array(26).fill('');
+    let lastLabeledMonth = -1;
+    const cellsHtml = [];
+
+    for (let i = 0; i < totalDays; i++) {
+        const key = shiftLocalDateKey(startKey, i);
+        const colIdx = Math.floor(i / 7);
+        const rowIdx = i % 7;
+        const dt = parseLocalDateKey(key);
+        if (rowIdx === 0 && dt) {
+            const m = dt.getMonth();
+            if (m !== lastLabeledMonth) {
+                monthLabels[colIdx] = MONTH_SHORT_NAMES[m];
+                lastLabeledMonth = m;
+            }
+        }
+
+        const isFuture = key > todayKey;
+        const isToday = key === todayKey;
+        const entry = isFuture ? null : map[key];
+        const level = isFuture ? 0 : getHeatmapIntensityLevel(entry);
+        const label = isFuture ? '' : formatActivityDaySummary(key, entry);
+
+        cellsHtml.push(`
+            <button
+                type="button"
+                class="heatmap-cell lvl-${level}${isToday ? ' is-today' : ''}${isFuture ? ' is-future' : ''}"
+                title="${escapeHtml(label)}"
+                aria-label="${escapeHtml(label || key)}"
+                onmouseenter="inspectActivityDay('${key}')"
+                onfocus="inspectActivityDay('${key}')"
+                onclick="inspectActivityDay('${key}')"
+                ${isFuture ? 'tabindex="-1" disabled' : ''}
+            ></button>
+        `);
+    }
+
+    monthsEl.innerHTML = monthLabels
+        .map(label => `<span class="heatmap-month-label">${escapeHtml(label)}</span>`)
+        .join('');
+    gridEl.innerHTML = cellsHtml.join('');
+}
+
+/* ==========================================================================
+   Monthly & Yearly Reading Wrap-Up Card Studio ("Reading Wrapped")
+   ========================================================================== */
+function getBookFinishedYearMonth(book) {
+    if (!book || book.status !== 'read') return null;
+    const iso = normalizeIsoDateInput(book.finishedDate);
+    if (iso) {
+        const [y, m] = iso.split('-').map(Number);
+        return { year: y, month: m - 1 };
+    }
+    if (Number.isFinite(Number(book.finishedAt)) && Number(book.finishedAt) > 0) {
+        const dt = new Date(Number(book.finishedAt));
+        if (!Number.isNaN(dt.getTime())) {
+            return { year: dt.getFullYear(), month: dt.getMonth() };
+        }
+    }
+    return null;
+}
+
+function getAvailableWrappedYears() {
+    const nowYear = new Date().getFullYear();
+    const yearSet = new Set([nowYear, nowYear - 1]);
+    for (const book of library) {
+        const ym = getBookFinishedYearMonth(book);
+        if (ym && ym.year >= 2000 && ym.year <= nowYear + 1) {
+            yearSet.add(ym.year);
+        }
+    }
+    for (const dateKey of Object.keys(activityLog || {})) {
+        const y = Number(dateKey.slice(0, 4));
+        if (Number.isFinite(y) && y >= 2000 && y <= nowYear + 1) {
+            yearSet.add(y);
+        }
+    }
+    return Array.from(yearSet).sort((a, b) => b - a);
+}
+
+function populateWrappedSelectors() {
+    const monthSelect = document.getElementById('wrapped-month-select');
+    const yearSelect = document.getElementById('wrapped-year-select');
+    if (monthSelect) {
+        monthSelect.innerHTML = MONTH_NAMES
+            .map((name, idx) => `<option value="${idx}">${name}</option>`)
+            .join('');
+        monthSelect.value = String(wrappedMonth);
+    }
+    if (yearSelect) {
+        const years = getAvailableWrappedYears();
+        if (!years.includes(wrappedYear)) wrappedYear = years[0];
+        yearSelect.innerHTML = years
+            .map(y => `<option value="${y}">${y}</option>`)
+            .join('');
+        yearSelect.value = String(wrappedYear);
+    }
+}
+
+function openWrappedModal() {
+    const now = new Date();
+    wrappedYear = now.getFullYear();
+    wrappedMonth = now.getMonth();
+    populateWrappedSelectors();
+    setWrappedPeriodMode(wrappedPeriodMode);
+    selectWrappedCardStyle(wrappedStyle);
+    document.getElementById('wrapped-overlay')?.classList.add('is-open');
+}
+
+function closeWrappedModal() {
+    document.getElementById('wrapped-overlay')?.classList.remove('is-open');
+}
+
+function setWrappedPeriodMode(mode) {
+    wrappedPeriodMode = mode === 'year' ? 'year' : 'month';
+    document.querySelectorAll('[data-wrapped-period]').forEach(btn => {
+        const active = btn.dataset.wrappedPeriod === wrappedPeriodMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
+    const monthGroup = document.getElementById('wrapped-month-group');
+    if (monthGroup) {
+        monthGroup.classList.toggle('hidden', wrappedPeriodMode === 'year');
+    }
+    renderWrappedPreview();
+}
+
+function selectWrappedCardStyle(style) {
+    wrappedStyle = QUOTE_CARD_THEMES[style] ? style : 'linen';
+    document.querySelectorAll('[data-wrapped-style]').forEach(btn => {
+        const active = btn.dataset.wrappedStyle === wrappedStyle;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+    });
+    renderWrappedPreview();
+}
+
+function computeWrappedData() {
+    const yearSelect = document.getElementById('wrapped-year-select');
+    const monthSelect = document.getElementById('wrapped-month-select');
+    const year = Number(yearSelect?.value) || wrappedYear || new Date().getFullYear();
+    const month = monthSelect ? Number(monthSelect.value) : wrappedMonth;
+    wrappedYear = year;
+    wrappedMonth = Number.isFinite(month) ? month : new Date().getMonth();
+
+    const isMonth = wrappedPeriodMode === 'month';
+    const prefix = isMonth
+        ? `${year}-${String(wrappedMonth + 1).padStart(2, '0')}-`
+        : `${year}-`;
+
+    const finishedBooks = library.filter(book => {
+        const ym = getBookFinishedYearMonth(book);
+        if (!ym) return false;
+        return isMonth ? (ym.year === year && ym.month === wrappedMonth) : (ym.year === year);
+    });
+
+    const rated = finishedBooks.filter(b => normalizeHalfStar(b.rating) > 0);
+    const avgRating = rated.length
+        ? (rated.reduce((sum, b) => sum + normalizeHalfStar(b.rating), 0) / rated.length).toFixed(1)
+        : '—';
+
+    let chaptersLogged = 0;
+    let journalCount = 0;
+    let activeDays = 0;
+    const effectiveMap = getEffectiveActivityMap();
+    for (const [dateKey, entry] of Object.entries(effectiveMap)) {
+        if (!dateKey.startsWith(prefix)) continue;
+        if (isActivityDayActive(entry)) {
+            activeDays += 1;
+            chaptersLogged += entry.chapters || 0;
+            journalCount += entry.journalEntries || 0;
+        }
+    }
+
+    const standouts = [...finishedBooks]
+        .sort((a, b) => {
+            const diff = normalizeHalfStar(b.rating) - normalizeHalfStar(a.rating);
+            if (diff !== 0) return diff;
+            return (b.finishedAt || 0) - (a.finishedAt || 0);
+        })
+        .slice(0, 3);
+
+    const genreCounts = new Map();
+    const formatCounts = new Map();
+    for (const b of finishedBooks) {
+        const fmtLabel = getFormatMeta(getBookFormat(b)).plural;
+        formatCounts.set(fmtLabel, (formatCounts.get(fmtLabel) || 0) + 1);
+        for (const g of (Array.isArray(b.genres) ? b.genres : [])) {
+            genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
+        }
+    }
+
+    const topGenres = Array.from(genreCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([name]) => name);
+
+    const formatSummary = Array.from(formatCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([label, count]) => `${count} ${label}`);
+
+    const streakStats = computeReadingStreakStats();
+    const periodLabel = isMonth ? `${MONTH_NAMES[wrappedMonth]} ${year}` : `${year} in Reading`;
+
+    return {
+        isMonth,
+        year,
+        month: wrappedMonth,
+        periodLabel,
+        readerName: getActiveDisplayName(),
+        finishedCount: finishedBooks.length,
+        avgRating,
+        chaptersLogged,
+        journalCount,
+        activeDays,
+        standouts,
+        topGenres,
+        formatSummary,
+        longestStreak: streakStats.longestStreak,
+        currentStreak: streakStats.currentStreak
+    };
+}
+
+function buildWrappedCardInnerHtml(data, { useMonogramCovers = false } = {}) {
+    const kicker = data.isMonth ? 'Monthly Wrap-Up' : 'Yearly Wrap-Up';
+    const thirdKpiVal = data.chaptersLogged > 0 ? String(data.chaptersLogged) : String(data.activeDays);
+    const thirdKpiLabel = data.chaptersLogged > 0 ? 'Chapters logged' : 'Active days';
+
+    let standoutsHtml = '';
+    if (data.standouts.length > 0) {
+        const rows = data.standouts.map(book => {
+            const tint = getGenreColor((book.genres && book.genres[0]) || 'Fantasy');
+            const safeCover = sanitizeSafeUrl(book.cover);
+            const coverVisual = !useMonogramCovers && safeCover
+                ? `<img src="${escapeHtml(safeCover)}" alt="" crossorigin="anonymous" referrerpolicy="no-referrer">`
+                : escapeHtml((book.title || '?').charAt(0).toUpperCase());
+            const rVal = normalizeHalfStar(book.rating);
+            const metaParts = [getFormatMeta(getBookFormat(book)).label];
+            if (rVal > 0) metaParts.push(`★ ${formatRatingNumber(rVal)}/5`);
+            return `
+                <div class="wc-standout-row">
+                    <div class="wc-standout-cover" style="background:${tint}" aria-hidden="true">${coverVisual}</div>
+                    <div class="wc-standout-info">
+                        <div class="wc-standout-title">${escapeHtml(book.title)}</div>
+                        <div class="wc-standout-meta">${escapeHtml(metaParts.join(' · '))}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+        standoutsHtml = `
+            <div class="wc-section">
+                <div class="wc-section-label">Standout ${data.standouts.length === 1 ? 'read' : 'reads'}</div>
+                <div class="wc-standout-list">${rows}</div>
+            </div>
+        `;
+    } else {
+        standoutsHtml = `
+            <div class="wc-section">
+                <div class="wc-section-label">Shelf snapshot</div>
+                <div class="wc-lines">No finished books dated in this ${data.isMonth ? 'month' : 'year'} yet — chapters and active reading days are still captured above.</div>
+            </div>
+        `;
+    }
+
+    const tasteParts = [];
+    if (data.topGenres.length > 0) {
+        tasteParts.push(`<div><strong>Top genres:</strong> ${escapeHtml(data.topGenres.join(' · '))}</div>`);
+    }
+    if (data.formatSummary.length > 0) {
+        tasteParts.push(`<div><strong>Formats:</strong> ${escapeHtml(data.formatSummary.join(' · '))}</div>`);
+    }
+    const tasteHtml = tasteParts.length
+        ? `<div class="wc-section"><div class="wc-lines">${tasteParts.join('')}</div></div>`
+        : '';
+
+    const footerMeta = data.longestStreak > 0
+        ? `Best streak: ${data.longestStreak}d`
+        : `${data.activeDays} active ${data.activeDays === 1 ? 'day' : 'days'}`;
+
+    return `
+        <div>
+            <div class="wc-kicker">${escapeHtml(kicker)}</div>
+            <h4 class="wc-headline">${escapeHtml(data.periodLabel)}</h4>
+            <p class="wc-reader-sub">${escapeHtml(data.readerName)}'s shelf</p>
+        </div>
+
+        <div class="wc-kpi-grid">
+            <div class="wc-kpi-box">
+                <span class="wc-kpi-value mono-num">${data.finishedCount}</span>
+                <span class="wc-kpi-label">${data.finishedCount === 1 ? 'Finished' : 'Finished'}</span>
+            </div>
+            <div class="wc-kpi-box">
+                <span class="wc-kpi-value mono-num">${escapeHtml(data.avgRating)}</span>
+                <span class="wc-kpi-label">Avg rating</span>
+            </div>
+            <div class="wc-kpi-box">
+                <span class="wc-kpi-value mono-num">${escapeHtml(thirdKpiVal)}</span>
+                <span class="wc-kpi-label">${escapeHtml(thirdKpiLabel)}</span>
+            </div>
+        </div>
+
+        ${standoutsHtml}
+        ${tasteHtml}
+
+        <div class="wc-footer">
+            <span>${escapeHtml(footerMeta)}</span>
+            <span class="wc-colophon">the reading nook.</span>
+        </div>
+    `;
+}
+
+function renderWrappedPreview() {
+    const previewEl = document.getElementById('wrapped-card-preview');
+    const helperEl = document.getElementById('wrapped-helper-note');
+    if (!previewEl) return;
+
+    const data = computeWrappedData();
+    previewEl.className = `wrapped-card-canvas theme-${wrappedStyle}`;
+    previewEl.innerHTML = buildWrappedCardInnerHtml(data);
+
+    if (helperEl) {
+        if (data.finishedCount === 0) {
+            helperEl.textContent = data.isMonth
+                ? 'Tip: Finish a book or set its Finished date in Edit Details, or switch to Yearly for a wider view.'
+                : 'Tip: Books finished with a date in this year appear automatically in your standout reads.';
+        } else {
+            helperEl.textContent = `Includes ${data.finishedCount} finished ${data.finishedCount === 1 ? 'title' : 'titles'}${data.chaptersLogged > 0 ? ` and ${data.chaptersLogged} logged chapters` : ''}.`;
+        }
+    }
+}
+
+async function exportWrappedCard() {
+    if (typeof window.html2canvas !== 'function') {
+        showToast('Card exporter is still loading — please try again in a moment.');
+        return;
+    }
+
+    const exportBtn = document.getElementById('wrapped-export-btn');
+    if (exportBtn) {
+        exportBtn.disabled = true;
+        exportBtn.textContent = 'Exporting...';
+    }
+
+    const data = computeWrappedData();
+    const theme = QUOTE_CARD_THEMES[wrappedStyle] || QUOTE_CARD_THEMES.linen;
+
+    const renderOffscreen = async (useMonogramCovers) => {
+        const host = document.createElement('div');
+        host.style.position = 'fixed';
+        host.style.left = '-9999px';
+        host.style.top = '0';
+        host.style.width = '440px';
+        host.style.zIndex = '-1';
+
+        const card = document.createElement('div');
+        card.className = `wrapped-card-canvas theme-${wrappedStyle}`;
+        card.style.width = '440px';
+        card.style.maxWidth = '440px';
+        card.style.padding = '34px 32px 28px';
+        card.style.background = theme.bg;
+        card.style.color = theme.ink;
+        card.style.borderColor = theme.border;
+        card.innerHTML = buildWrappedCardInnerHtml(data, { useMonogramCovers });
+
+        host.appendChild(card);
+        document.body.appendChild(host);
+        try {
+            const canvas = await window.html2canvas(card, {
+                scale: 2,
+                backgroundColor: theme.bg,
+                useCORS: true,
+                allowTaint: false,
+                logging: false
+            });
+            return canvas.toDataURL('image/png');
+        } finally {
+            document.body.removeChild(host);
+        }
+    };
+
+    try {
+        let dataUrl;
+        try {
+            dataUrl = await renderOffscreen(false);
+        } catch {
+            // Fallback cleanly to monogram covers if a third-party cover host blocks CORS
+            dataUrl = await renderOffscreen(true);
+        }
+
+        const link = document.createElement('a');
+        const slug = data.periodLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        link.download = `reading-wrapup-${slug || 'card'}.png`;
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast('Reading wrap-up card downloaded.');
+    } catch {
+        showToast('Could not export the wrap-up card. Please try again.');
+    } finally {
+        if (exportBtn) {
+            exportBtn.disabled = false;
+            exportBtn.textContent = 'Download PNG';
+        }
+    }
+}
+
+async function copyWrappedSummary() {
+    const data = computeWrappedData();
+    const lines = [
+        `${data.periodLabel} — ${data.readerName}'s Reading Wrap-Up`,
+        `Finished: ${data.finishedCount} | Avg Rating: ${data.avgRating}${data.chaptersLogged > 0 ? ` | Chapters: ${data.chaptersLogged}` : ` | Active Days: ${data.activeDays}`}`
+    ];
+    if (data.standouts.length > 0) {
+        lines.push('Standout reads:');
+        for (const b of data.standouts) {
+            const r = normalizeHalfStar(b.rating);
+            lines.push(`• ${b.title}${r > 0 ? ` (${formatRatingNumber(r)}/5)` : ''}`);
+        }
+    }
+    if (data.topGenres.length > 0) {
+        lines.push(`Top genres: ${data.topGenres.join(', ')}`);
+    }
+    if (data.formatSummary.length > 0) {
+        lines.push(`Formats: ${data.formatSummary.join(', ')}`);
+    }
+    const text = lines.join('\n');
+
+    try {
+        await navigator.clipboard.writeText(text);
+        showToast('Wrap-up summary copied to clipboard.');
+    } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Wrap-up summary copied to clipboard.');
+    }
 }
 
 /* ==========================================================================

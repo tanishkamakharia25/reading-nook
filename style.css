@@ -6033,6 +6033,603 @@ body.theme-candlelight .bookshelf-plank {
     }
 }
 
+/* ==========================================================================
+   Daily Reading Streak Counter (Header Flame)
+   ========================================================================== */
+.streak-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    min-height: 34px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 0.81rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: border-color 150ms var(--ease), color 150ms var(--ease), background-color 150ms var(--ease), transform 140ms var(--ease);
+}
+
+.streak-trigger:hover {
+    border-color: var(--border-strong);
+    color: var(--ink);
+    background: var(--surface-subtle);
+}
+
+.streak-flame-svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+.streak-flame-inner {
+    opacity: 0.3;
+    transition: opacity 200ms var(--ease);
+}
+
+.streak-trigger.is-active {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.streak-trigger.is-active .streak-flame-inner {
+    opacity: 0.92;
+}
+
+.streak-trigger.is-active:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+/* ==========================================================================
+   Reading Activity Heatmap (reading rhythm.)
+   ========================================================================== */
+.activity-heatmap-section {
+    margin-bottom: 28px;
+    padding: 20px 24px;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    transition: border-color 300ms var(--ease), box-shadow 300ms var(--ease);
+}
+
+.activity-heatmap-section.is-highlighted {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.heatmap-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+
+.heatmap-heading-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.heatmap-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+}
+
+.heatmap-summary-meta {
+    font-size: 0.83rem;
+    color: var(--ink-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.heatmap-summary-strong {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.heatmap-summary-accent {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.heatmap-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.heatmap-scroll {
+    overflow-x: auto;
+    padding-bottom: 6px;
+}
+
+.heatmap-months-row {
+    display: grid;
+    grid-template-columns: repeat(26, 13px);
+    gap: 4px;
+    padding-left: 34px;
+    margin-bottom: 6px;
+    min-width: max-content;
+}
+
+.heatmap-month-label {
+    font-size: 0.69rem;
+    font-weight: 500;
+    color: var(--ink-muted);
+    white-space: nowrap;
+}
+
+.heatmap-matrix-wrap {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    min-width: max-content;
+}
+
+.heatmap-weekdays-col {
+    width: 26px;
+    flex-shrink: 0;
+    display: grid;
+    grid-template-rows: repeat(7, 13px);
+    gap: 4px;
+    font-size: 0.66rem;
+    color: var(--ink-muted);
+    line-height: 13px;
+}
+
+.heatmap-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(7, 13px);
+    grid-auto-columns: 13px;
+    gap: 4px;
+}
+
+.heatmap-cell {
+    width: 13px;
+    height: 13px;
+    padding: 0;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background: var(--canvas);
+    cursor: pointer;
+    transition: transform 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.heatmap-cell:hover,
+.heatmap-cell:focus-visible {
+    transform: scale(1.18);
+    border-color: var(--ink);
+    outline: none;
+    z-index: 2;
+}
+
+.heatmap-cell.is-today {
+    border-color: color-mix(in srgb, var(--accent) 75%, var(--ink));
+}
+
+.heatmap-cell.is-future {
+    opacity: 0.3;
+    pointer-events: none;
+}
+
+.heatmap-cell.lvl-0,
+.heatmap-swatch.lvl-0 {
+    background: color-mix(in srgb, var(--ink) 6%, var(--canvas));
+}
+
+.heatmap-cell.lvl-1,
+.heatmap-swatch.lvl-1 {
+    background: color-mix(in srgb, var(--accent) 26%, var(--canvas));
+}
+
+.heatmap-cell.lvl-2,
+.heatmap-swatch.lvl-2 {
+    background: color-mix(in srgb, var(--accent) 50%, var(--canvas));
+}
+
+.heatmap-cell.lvl-3,
+.heatmap-swatch.lvl-3 {
+    background: color-mix(in srgb, var(--accent) 76%, var(--canvas));
+}
+
+.heatmap-cell.lvl-4,
+.heatmap-swatch.lvl-4 {
+    background: var(--accent);
+}
+
+.heatmap-footer {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.heatmap-caption {
+    font-size: 0.78rem;
+    color: var(--ink-secondary);
+}
+
+.heatmap-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    color: var(--ink-muted);
+}
+
+.heatmap-swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    display: inline-block;
+}
+
+/* ==========================================================================
+   Hiatus Tab in Weekly Drops & Book Card Hiatus Notes
+   ========================================================================== */
+.book-hiatus-note {
+    margin: 2px 0 0;
+    font-size: 0.78rem;
+    font-style: italic;
+    color: var(--ink-secondary);
+    line-height: 1.4;
+}
+
+.card-btn-hiatus {
+    color: var(--ink-secondary);
+}
+
+.card-btn-hiatus.is-hiatus {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.release-hiatus-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 10px;
+}
+
+.release-hiatus-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 13px;
+    border-radius: var(--radius-md);
+    background: var(--canvas);
+    border: 1px solid var(--border);
+}
+
+.release-hiatus-note {
+    margin-top: 3px;
+    font-size: 0.75rem;
+    font-style: italic;
+    color: var(--ink-secondary);
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* ==========================================================================
+   Monthly & Yearly Reading Wrap-Up Studio Modal
+   ========================================================================== */
+.modal-wrapped {
+    max-width: 860px;
+    width: min(94vw, 860px);
+}
+
+.wrapped-studio-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+    gap: 24px;
+    align-items: start;
+}
+
+.wrapped-controls-col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.wrapped-period-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.wrapped-helper-note {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--ink-secondary);
+    line-height: 1.45;
+}
+
+.wrapped-export-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.wrapped-preview-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.wrapped-preview-stage {
+    width: 100%;
+    padding: 16px;
+    border-radius: var(--radius-md);
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.wrapped-card-canvas {
+    width: 100%;
+    max-width: 340px;
+    padding: 26px 24px 22px;
+    border-radius: 16px;
+    border: 1px solid rgba(44, 38, 54, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    box-sizing: border-box;
+}
+
+.wrapped-card-canvas.theme-linen {
+    background: #FAF7F5;
+    color: #2C2636;
+    border-color: #E7DCE2;
+    --wc-accent: #B86B82;
+    --wc-muted: #72687E;
+    --wc-surface: rgba(44, 38, 54, 0.045);
+    --wc-rule: rgba(44, 38, 54, 0.12);
+}
+
+.wrapped-card-canvas.theme-parchment {
+    background: #F5EFE4;
+    color: #2E241C;
+    border-color: #E2D4BF;
+    --wc-accent: #9E5338;
+    --wc-muted: #766452;
+    --wc-surface: rgba(46, 36, 28, 0.05);
+    --wc-rule: rgba(46, 36, 28, 0.14);
+}
+
+.wrapped-card-canvas.theme-botanical {
+    background: #EFF3EE;
+    color: #1F2E25;
+    border-color: #D2DFD1;
+    --wc-accent: #4B755D;
+    --wc-muted: #586F60;
+    --wc-surface: rgba(31, 46, 37, 0.05);
+    --wc-rule: rgba(31, 46, 37, 0.14);
+}
+
+.wrapped-card-canvas.theme-rose {
+    background: #F8EFF2;
+    color: #32222B;
+    border-color: #E8D2DA;
+    --wc-accent: #9E4E68;
+    --wc-muted: #7A5F6C;
+    --wc-surface: rgba(50, 34, 43, 0.045);
+    --wc-rule: rgba(50, 34, 43, 0.13);
+}
+
+.wrapped-card-canvas.theme-candlelight {
+    background: #1A1512;
+    color: #F4ECE3;
+    border-color: #362B24;
+    --wc-accent: #DDA15E;
+    --wc-muted: #B6A494;
+    --wc-surface: rgba(244, 236, 227, 0.06);
+    --wc-rule: rgba(244, 236, 227, 0.14);
+}
+
+.wrapped-card-canvas.theme-midnight {
+    background: #16131C;
+    color: #F2ECF8;
+    border-color: #2E273B;
+    --wc-accent: #E4A3B6;
+    --wc-muted: #A99FB8;
+    --wc-surface: rgba(242, 236, 248, 0.06);
+    --wc-rule: rgba(242, 236, 248, 0.14);
+}
+
+.wc-kicker {
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--wc-accent);
+}
+
+.wc-headline {
+    margin: 2px 0 0;
+    font-family: var(--font-display);
+    font-size: 1.52rem;
+    font-weight: 500;
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+}
+
+.wc-reader-sub {
+    margin: 4px 0 0;
+    font-size: 0.78rem;
+    color: var(--wc-muted);
+}
+
+.wc-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.wc-kpi-box {
+    padding: 10px 8px;
+    border-radius: 10px;
+    background: var(--wc-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wc-kpi-value {
+    font-family: var(--font-display);
+    font-size: 1.28rem;
+    font-weight: 500;
+    line-height: 1.1;
+}
+
+.wc-kpi-label {
+    font-size: 0.68rem;
+    color: var(--wc-muted);
+}
+
+.wc-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.wc-section-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--wc-muted);
+}
+
+.wc-standout-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.wc-standout-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.wc-standout-cover {
+    width: 30px;
+    height: 44px;
+    border-radius: 5px;
+    overflow: hidden;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-display);
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: #2B2433;
+}
+
+.wc-standout-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.wc-standout-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.wc-standout-title {
+    font-family: var(--font-display);
+    font-size: 0.86rem;
+    font-weight: 500;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wc-standout-meta {
+    font-size: 0.71rem;
+    color: var(--wc-muted);
+}
+
+.wc-lines {
+    font-size: 0.77rem;
+    line-height: 1.45;
+    color: var(--wc-muted);
+}
+
+.wc-lines strong {
+    color: inherit;
+    font-weight: 600;
+}
+
+.wc-footer {
+    padding-top: 10px;
+    border-top: 1px solid var(--wc-rule);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.72rem;
+    color: var(--wc-muted);
+}
+
+.wc-colophon {
+    font-family: var(--font-display);
+}
+
+@media (max-width: 900px) {
+    .wrapped-studio-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 680px) {
+    .activity-heatmap-section {
+        padding: 16px;
+    }
+
+    .release-hiatus-list {
+        grid-template-columns: 1fr;
+    }
+
+    .streak-trigger {
+        padding: 4px 8px;
+        min-height: 32px;
+        font-size: 0.76rem;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         transition-duration: 0.01ms !important;
