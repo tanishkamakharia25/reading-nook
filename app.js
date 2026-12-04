@@ -2,6 +2,8 @@ const STORAGE_KEY = 'myLibrary';
 const THEME_KEY = 'theme';
 const GUEST_PROFILE_KEY = 'nookGuestProfile';
 const CUSTOM_GENRES_KEY = 'nookCustomGenres';
+const INSIGHTS_EXPANDED_KEY = 'nookInsightsExpanded';
+let insightsExpanded = false;
 const MAX_CUSTOM_GENRES = 30;
 const CUSTOM_GENRE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9 &/\-'()]*$/;
 const CUSTOM_GENRE_SWATCHES = [
@@ -566,7 +568,9 @@ function applyTheme(theme) {
         themeColorMeta.setAttribute('content', themeColors[normalized] || '#FAF7F5');
     }
 
-    renderFormatDistributionChart();
+    if (insightsExpanded) {
+        renderFormatDistributionChart();
+    }
 }
 
 function setTheme(theme) {
@@ -3416,14 +3420,32 @@ function updateAuthUI() {
     const nameEl = document.getElementById('account-name');
     const profile = getActiveProfile();
 
+    if (!currentUser && authHydratingHint) {
+        const hintProfile = {
+            name: authHydratingHint.displayName || authHydratingHint.email?.split('@')[0] || profile.name,
+            photoURL: authHydratingHint.photoURL || '',
+            avatarId: 'default'
+        };
+        renderAvatarIntoElement(avatarEl, hintProfile);
+        nameEl.textContent = hintProfile.name;
+        loginBtn.classList.remove('hidden');
+        loginBtn.textContent = 'Sign In';
+        loginBtn.disabled = false;
+        signOutBtn.classList.add('hidden');
+        return;
+    }
+
     renderAvatarIntoElement(avatarEl, profile);
     nameEl.textContent = profile.name;
 
     if (currentUser) {
         loginBtn.classList.add('hidden');
+        loginBtn.disabled = false;
         signOutBtn.classList.remove('hidden');
     } else {
         loginBtn.classList.remove('hidden');
+        loginBtn.textContent = 'Sign In';
+        loginBtn.disabled = false;
         signOutBtn.classList.add('hidden');
     }
 }
@@ -3611,9 +3633,38 @@ let firebaseAuthSubscribed = false;
 let firebaseLoadPromise = null;
 let authLifecycleHooksBound = false;
 let authRestoreInProgress = false;
+let authHydratingHint = null;
+
+function loadInitialAuthHydratingHint() {
+    try {
+        const fbHint = window.ReadingNookFirebase?.getPersistedAuthHint?.();
+        if (fbHint?.uid && (!fbHint.validatedAt || Date.now() - fbHint.validatedAt < 14 * 24 * 60 * 60 * 1000)) {
+            return fbHint;
+        }
+        // Check localStorage mirror directly if Firebase bundle is still initializing
+        for (let i = 0; i < localStorage.length; i += 1) {
+            const key = localStorage.key(i);
+            if (!key || !key.startsWith('rn_fb_session_')) continue;
+            const raw = localStorage.getItem(key);
+            if (!raw) continue;
+            const parsed = JSON.parse(raw);
+            if (parsed?.uid && (!parsed.validatedAt || Date.now() - Number(parsed.validatedAt) < 14 * 24 * 60 * 60 * 1000)) {
+                return {
+                    uid: parsed.uid,
+                    email: parsed.email || '',
+                    displayName: parsed.displayName || '',
+                    photoURL: parsed.photoURL || ''
+                };
+            }
+        }
+    } catch {
+        // Ignore storage restrictions
+    }
+    return null;
+}
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js?v=20261202a')
+    return import('./firebase-browser.js?v=20261203a')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -3841,6 +3892,7 @@ async function restorePersistedFirebaseSession(isResumeCheck = false) {
         if (!result) return;
 
         if (result.status === 'authenticated' && result.user) {
+            authHydratingHint = null;
             const wasSignedOut = authProvider !== 'google' || currentUser?.id !== result.user.uid;
             await activateSignedInGoogleUser(result.user);
             if (wasSignedOut) {
@@ -3852,7 +3904,16 @@ async function restorePersistedFirebaseSession(isResumeCheck = false) {
             return;
         }
 
+        if (authHydratingHint) {
+            authHydratingHint = null;
+            updateAuthUI();
+        }
+
         if (isResumeCheck) return;
+
+        if (result.status === 'offline-cached') {
+            return;
+        }
 
         if (result.status === 'redirect-incomplete' || result.status === 'redirect-error') {
             openAuthModal('login');
@@ -3872,6 +3933,10 @@ async function restorePersistedFirebaseSession(isResumeCheck = false) {
             showToast('Tap Sign In to refresh your Google session on this browser.');
         }
     } catch {
+        if (authHydratingHint) {
+            authHydratingHint = null;
+            updateAuthUI();
+        }
         // Non-fatal: subscribeAuth remains active
     } finally {
         authRestoreInProgress = false;
@@ -3884,10 +3949,19 @@ function bindAuthLifecycleRecoveryHooks() {
 
     const checkOnResume = () => {
         if (document.visibilityState === 'hidden') return;
-        if (authProvider === 'google' && currentUser?.id) return;
         const fb = window.ReadingNookFirebase;
         if (!fb) return;
+
+        // If already signed in with Google, silently keep the ID token mirror warm across mobile backgrounding
+        if (authProvider === 'google' && currentUser?.id) {
+            if (fb.auth?.currentUser && typeof fb.auth.currentUser.getIdToken === 'function') {
+                fb.auth.currentUser.getIdToken(false).catch(() => {});
+            }
+            return;
+        }
+
         if (fb.auth?.currentUser) {
+            authHydratingHint = null;
             activateSignedInGoogleUser(fb.auth.currentUser).then(() => {
                 closeAuthModal();
             }).catch(() => {});
@@ -3897,6 +3971,8 @@ function bindAuthLifecycleRecoveryHooks() {
     };
 
     document.addEventListener('visibilitychange', checkOnResume);
+    window.addEventListener('online', checkOnResume);
+    window.addEventListener('focus', checkOnResume);
     window.addEventListener('pageshow', event => {
         if (event.persisted || (authProvider !== 'google' && isMobileBrowser())) {
             checkOnResume();
@@ -3908,6 +3984,10 @@ function initFirebaseAuthListener() {
     if (firebaseAuthSubscribed) return;
     if (!window.ReadingNookFirebase || typeof window.ReadingNookFirebase.subscribeAuth !== 'function') {
         ensureFirebaseClientLoaded().catch(() => {
+            if (authHydratingHint) {
+                authHydratingHint = null;
+                updateAuthUI();
+            }
             // Will retry automatically if the user clicks Continue with Google
         });
         return;
@@ -3921,6 +4001,7 @@ function initFirebaseAuthListener() {
                 stopFirestoreSync();
                 authProvider = null;
                 currentUser = null;
+                authHydratingHint = null;
                 customGenres = loadGuestCustomGenres();
                 updateAuthUI();
                 library = loadLibrary();
@@ -3929,6 +4010,7 @@ function initFirebaseAuthListener() {
             }
             return;
         }
+        authHydratingHint = null;
         await activateSignedInGoogleUser(fbUser);
     });
 
@@ -3966,6 +4048,7 @@ async function handleGoogleLogin() {
         }
 
         const user = await signInPromise;
+        authHydratingHint = null;
         initFirebaseAuthListener();
         if (user) {
             await activateSignedInGoogleUser(user);
@@ -3975,10 +4058,15 @@ async function handleGoogleLogin() {
     } catch (err) {
         const code = err?.code || '';
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-            // On mobile Chrome, the popup tab can close milliseconds before auth.currentUser settles
-            await new Promise(resolve => setTimeout(resolve, 450));
-            const settledUser = window.ReadingNookFirebase?.auth?.currentUser || null;
+            // On mobile Chrome & Safari, the popup tab can close milliseconds before auth.currentUser settles
+            let settledUser = null;
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                await new Promise(resolve => setTimeout(resolve, 350));
+                settledUser = window.ReadingNookFirebase?.auth?.currentUser || null;
+                if (settledUser) break;
+            }
             if (settledUser) {
+                authHydratingHint = null;
                 initFirebaseAuthListener();
                 await activateSignedInGoogleUser(settledUser);
                 closeAuthModal();
@@ -4684,9 +4772,12 @@ function updateUI({ persist = false } = {}) {
 
     renderGenreLegend();
     renderReleaseSchedule();
-    renderFormatDistributionChart();
     renderHeaderStreak();
-    renderActivityHeatmap();
+    renderInsightsSummary();
+    if (insightsExpanded) {
+        renderFormatDistributionChart();
+        renderActivityHeatmap();
+    }
 
     if (document.getElementById('quotes-overlay')?.classList.contains('is-open')) {
         populateQuoteBookSelects();
@@ -7461,15 +7552,76 @@ function renderHeaderStreak() {
     btn.setAttribute('aria-label', statusCopy);
 }
 
+function renderInsightsSummary() {
+    const summaryEl = document.getElementById('insights-summary-text');
+    if (!summaryEl) return;
+    const stats = computeReadingStreakStats();
+    const parts = [];
+    if (stats.currentStreak > 0) {
+        parts.push(`${stats.currentStreak}-day streak`);
+    }
+    if (stats.activeDays182 > 0) {
+        parts.push(`${stats.activeDays182} active ${stats.activeDays182 === 1 ? 'day' : 'days'}`);
+    }
+    if (parts.length > 0) {
+        parts.push('Format mix & heatmap');
+        summaryEl.textContent = parts.join(' · ');
+    } else {
+        summaryEl.textContent = 'Format mix & 26-week reading rhythm';
+    }
+}
+
+function setInsightsExpanded(expanded, { persist = true, renderCharts = true } = {}) {
+    insightsExpanded = Boolean(expanded);
+    if (persist) {
+        try {
+            localStorage.setItem(INSIGHTS_EXPANDED_KEY, String(insightsExpanded));
+        } catch {
+            // Ignore private-mode storage errors
+        }
+    }
+
+    const body = document.getElementById('insights-collapsible-body');
+    const toggleBtn = document.getElementById('insights-toggle-btn');
+    const toggleLabel = document.getElementById('insights-toggle-label');
+
+    if (body) body.classList.toggle('hidden', !insightsExpanded);
+    if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', String(insightsExpanded));
+        toggleBtn.classList.toggle('is-open', insightsExpanded);
+    }
+    if (toggleLabel) {
+        toggleLabel.textContent = insightsExpanded ? 'Hide' : 'Show';
+    }
+
+    if (insightsExpanded && renderCharts) {
+        renderFormatDistributionChart();
+        renderActivityHeatmap();
+        requestAnimationFrame(() => {
+            window.dispatchEvent(new Event('resize'));
+        });
+    }
+}
+
+function toggleInsightsPanel() {
+    setInsightsExpanded(!insightsExpanded, { persist: true, renderCharts: true });
+}
+
 function scrollToActivityHeatmap() {
+    const wasCollapsed = !insightsExpanded;
+    if (wasCollapsed) {
+        setInsightsExpanded(true, { persist: true, renderCharts: true });
+    }
     const section = document.getElementById('activity-heatmap-section');
     if (!section) return;
-    section.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    section.classList.add('is-highlighted');
-    clearTimeout(heatmapHighlightTimer);
-    heatmapHighlightTimer = setTimeout(() => {
-        section.classList.remove('is-highlighted');
-    }, 1600);
+    requestAnimationFrame(() => {
+        section.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        section.classList.add('is-highlighted');
+        clearTimeout(heatmapHighlightTimer);
+        heatmapHighlightTimer = setTimeout(() => {
+            section.classList.remove('is-highlighted');
+        }, 1600);
+    });
 }
 
 function getHeatmapIntensityLevel(entry) {
@@ -8001,10 +8153,12 @@ async function copyWrappedSummary() {
 /* ==========================================================================
    Bootstrap
    ========================================================================== */
+authHydratingHint = loadInitialAuthHydratingHint();
 initGenrePicker();
 handleComposerFormatChange();
 syncReadViewButtons();
 updateQuoteVaultBadge();
+setInsightsExpanded(localStorage.getItem(INSIGHTS_EXPANDED_KEY) === 'true', { persist: false, renderCharts: false });
 applyTheme(localStorage.getItem(THEME_KEY) || 'light');
 updateAuthUI();
 updateUI();

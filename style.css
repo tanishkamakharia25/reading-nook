@@ -6614,19 +6614,353 @@ body.theme-candlelight .bookshelf-plank {
     }
 }
 
+/* ==========================================================================
+   Collapsible Reading Insights Drawer
+   ========================================================================== */
+.insights-section {
+    margin-bottom: 24px;
+}
+
+.insights-toggle-bar {
+    width: 100%;
+    min-height: 48px;
+    padding: 11px 18px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    cursor: pointer;
+    font-family: var(--font-sans);
+    text-align: left;
+    transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+}
+
+.insights-toggle-bar:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-subtle);
+}
+
+.insights-toggle-bar.is-open {
+    border-color: var(--border-strong);
+}
+
+.insights-toggle-lead {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.insights-toggle-title {
+    font-family: var(--font-display);
+    font-size: 1.04rem;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.insights-toggle-summary {
+    font-size: 0.82rem;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.insights-toggle-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.81rem;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.insights-chevron {
+    width: 16px;
+    height: 16px;
+    transition: transform 200ms var(--ease);
+}
+
+.insights-toggle-bar.is-open .insights-chevron {
+    transform: rotate(180deg);
+}
+
+.insights-body {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.insights-body .format-chart-section,
+.insights-body .activity-heatmap-section {
+    margin-bottom: 0;
+}
+
+/* ==========================================================================
+   Small-Screen Polish Pass (Phones & Narrow Viewports)
+   ========================================================================== */
 @media (max-width: 680px) {
+    .top-bar-inner {
+        min-height: 54px;
+        padding: 8px 14px;
+        gap: 8px;
+    }
+
+    .streak-trigger {
+        padding: 6px 10px;
+        min-height: 40px;
+        font-size: 0.78rem;
+    }
+
+    .profile-trigger {
+        min-height: 40px;
+    }
+
+    .top-actions .btn-compact {
+        min-height: 40px;
+        padding: 0 12px;
+        white-space: nowrap;
+    }
+
+    .page-shell {
+        padding-top: 18px;
+    }
+
+    .overview-strip {
+        padding-bottom: 20px;
+        margin-bottom: 18px;
+        gap: 16px;
+    }
+
+    .page-headline {
+        font-size: clamp(1.35rem, 5.8vw, 1.65rem);
+        line-height: 1.24;
+    }
+
+    .overview-controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        width: 100%;
+    }
+
+    .overview-controls > .btn-primary {
+        grid-column: 1 / -1;
+        width: 100%;
+        justify-content: center;
+    }
+
+    .overview-controls .btn-compact {
+        min-height: 44px;
+        width: 100%;
+        justify-content: center;
+        white-space: nowrap;
+        padding: 0 12px;
+    }
+
+    .overview-controls .theme-picker-wrap {
+        width: 100%;
+    }
+
+    .overview-controls .theme-trigger-btn {
+        width: 100%;
+        min-height: 44px;
+        justify-content: center;
+    }
+
+    .overview-controls .theme-popover {
+        right: 0;
+        left: auto;
+        width: min(260px, calc(100vw - 28px));
+    }
+
+    .stats-with-goal {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .metrics-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        min-width: 0;
+        width: 100%;
+        padding: 12px 10px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border);
+        background: var(--surface);
+    }
+
+    .metrics-row .metric-divider {
+        display: none;
+    }
+
+    .metric-item {
+        align-items: center;
+        text-align: center;
+    }
+
+    .metric-value {
+        font-size: 1.24rem;
+    }
+
+    .metric-label {
+        font-size: 0.7rem;
+    }
+
+    .goal-ring-widget {
+        width: 100%;
+        min-height: 58px;
+        padding: 10px 14px;
+        justify-content: flex-start;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: var(--radius-md);
+    }
+
+    .goal-ring-info {
+        text-align: left;
+    }
+
+    .insights-section {
+        margin-bottom: 18px;
+    }
+
+    .insights-toggle-bar {
+        min-height: 48px;
+        padding: 10px 14px;
+        gap: 10px;
+    }
+
     .activity-heatmap-section {
         padding: 16px;
+    }
+
+    .format-chart-panel {
+        padding: 16px;
+    }
+
+    .release-schedule-section {
+        margin-bottom: 18px;
+    }
+
+    .release-schedule-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .release-view-tabs {
+        width: 100%;
+    }
+
+    .release-view-tabs .tab-btn {
+        flex: 1;
+        justify-content: center;
+        min-height: 40px;
     }
 
     .release-hiatus-list {
         grid-template-columns: 1fr;
     }
 
-    .streak-trigger {
-        padding: 4px 8px;
-        min-height: 32px;
-        font-size: 0.76rem;
+    .toolbar-controls select {
+        min-height: 44px;
+    }
+
+    .shelf-tabs-row .segmented-tabs .tab-btn {
+        min-height: 40px;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .card-btn {
+        min-height: 40px;
+        padding: 6px 12px;
+    }
+
+    .card-btn-icon {
+        min-width: 40px;
+        min-height: 40px;
+        padding: 6px;
+        justify-content: center;
+    }
+
+    .modal-actions .btn-primary,
+    .modal-actions .btn-secondary,
+    .modal-actions .btn-subtle,
+    .modal-actions-split .btn-primary,
+    .modal-actions-split .btn-secondary,
+    .modal-actions-split .btn-subtle {
+        min-height: 44px;
+    }
+
+    .modal-actions-split {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .wrapped-card-frame {
+        width: 100%;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 480px) {
+    .top-bar-inner {
+        padding: 8px 12px;
+        gap: 6px;
+    }
+
+    .brand-wordmark {
+        font-size: 1.08rem;
+        white-space: nowrap;
+    }
+
+    .profile-trigger {
+        padding: 4px;
+        min-width: 40px;
+        justify-content: center;
+    }
+
+    .profile-trigger .account-name {
+        display: none;
+    }
+
+    .insights-toggle-sep,
+    .insights-toggle-summary {
+        display: none;
+    }
+
+    .book-card {
+        padding: 13px 12px;
+        gap: 10px;
+    }
+
+    .book-cover,
+    .book-cover-placeholder {
+        width: 50px;
+        height: 74px;
+    }
+}
+
+@media (max-width: 350px) {
+    .metrics-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
     }
 }
 

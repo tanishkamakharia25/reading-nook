@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./style.css?v=20261202a">
-    <link rel="modulepreload" href="./firebase-browser.js?v=20261202a">
-    <link rel="modulepreload" href="./firebase-core.js?v=20261202a">
+    <link rel="stylesheet" href="./style.css?v=20261203a">
+    <link rel="modulepreload" href="./firebase-browser.js?v=20261203a">
+    <link rel="modulepreload" href="./firebase-core.js?v=20261203a">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -175,48 +175,67 @@
             <div id="release-schedule-body" class="release-schedule-body"></div>
         </section>
 
-        <!-- Current-Year Format Distribution (Recharts) -->
-        <section id="format-distribution-section" class="format-chart-section" aria-label="Format distribution read this year">
-            <div id="format-distribution-root"></div>
-        </section>
+        <!-- Collapsible Reading Insights (Format Mix + Reading Rhythm Heatmap) -->
+        <section id="insights-section" class="insights-section" aria-label="Reading insights">
+            <button type="button" class="insights-toggle-bar" id="insights-toggle-btn" aria-expanded="false" aria-controls="insights-collapsible-body" onclick="toggleInsightsPanel()">
+                <span class="insights-toggle-lead">
+                    <span class="insights-toggle-title">reading insights.</span>
+                    <span class="meta-sep insights-toggle-sep" aria-hidden="true">·</span>
+                    <span id="insights-summary-text" class="insights-toggle-summary">Format mix &amp; 26-week reading rhythm</span>
+                </span>
+                <span class="insights-toggle-action">
+                    <span id="insights-toggle-label">Show</span>
+                    <svg class="insights-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5.5 7.75L10 12.25L14.5 7.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </span>
+            </button>
 
-        <!-- Reading Activity Heatmap & Daily Streak -->
-        <section id="activity-heatmap-section" class="activity-heatmap-section" aria-label="Reading activity heatmap">
-            <div class="heatmap-head">
-                <div class="heatmap-heading-group">
-                    <h2 class="heatmap-title">reading rhythm.</h2>
-                    <div id="heatmap-summary-meta" class="heatmap-summary-meta">Log a chapter or journal note to spark your daily streak.</div>
-                </div>
-                <div class="heatmap-head-actions">
-                    <button type="button" class="btn-secondary btn-compact" onclick="openWrappedModal()">Wrap-Up Card</button>
-                </div>
-            </div>
-            <div class="heatmap-scroll">
-                <div id="activity-heatmap-months" class="heatmap-months-row" aria-hidden="true"></div>
-                <div class="heatmap-matrix-wrap">
-                    <div class="heatmap-weekdays-col" aria-hidden="true">
-                        <span>Mon</span>
-                        <span></span>
-                        <span>Wed</span>
-                        <span></span>
-                        <span>Fri</span>
-                        <span></span>
-                        <span>Sun</span>
+            <div id="insights-collapsible-body" class="insights-body hidden">
+                <!-- Current-Year Format Distribution (Recharts) -->
+                <section id="format-distribution-section" class="format-chart-section" aria-label="Format distribution read this year">
+                    <div id="format-distribution-root"></div>
+                </section>
+
+                <!-- Reading Activity Heatmap & Daily Streak -->
+                <section id="activity-heatmap-section" class="activity-heatmap-section" aria-label="Reading activity heatmap">
+                    <div class="heatmap-head">
+                        <div class="heatmap-heading-group">
+                            <h2 class="heatmap-title">reading rhythm.</h2>
+                            <div id="heatmap-summary-meta" class="heatmap-summary-meta">Log a chapter or journal note to spark your daily streak.</div>
+                        </div>
+                        <div class="heatmap-head-actions">
+                            <button type="button" class="btn-secondary btn-compact" onclick="openWrappedModal()">Wrap-Up Card</button>
+                        </div>
                     </div>
-                    <div id="activity-heatmap-grid" class="heatmap-grid" role="grid" aria-label="Last 26 weeks of reading activity"></div>
-                </div>
-            </div>
-            <div class="heatmap-footer">
-                <div id="activity-heatmap-caption" class="heatmap-caption">Hover or tap any day to inspect chapters &amp; journal activity.</div>
-                <div class="heatmap-legend" aria-label="Activity intensity scale">
-                    <span>Less</span>
-                    <span class="heatmap-swatch lvl-0" aria-hidden="true"></span>
-                    <span class="heatmap-swatch lvl-1" aria-hidden="true"></span>
-                    <span class="heatmap-swatch lvl-2" aria-hidden="true"></span>
-                    <span class="heatmap-swatch lvl-3" aria-hidden="true"></span>
-                    <span class="heatmap-swatch lvl-4" aria-hidden="true"></span>
-                    <span>More</span>
-                </div>
+                    <div class="heatmap-scroll">
+                        <div id="activity-heatmap-months" class="heatmap-months-row" aria-hidden="true"></div>
+                        <div class="heatmap-matrix-wrap">
+                            <div class="heatmap-weekdays-col" aria-hidden="true">
+                                <span>Mon</span>
+                                <span></span>
+                                <span>Wed</span>
+                                <span></span>
+                                <span>Fri</span>
+                                <span></span>
+                                <span>Sun</span>
+                            </div>
+                            <div id="activity-heatmap-grid" class="heatmap-grid" role="grid" aria-label="Last 26 weeks of reading activity"></div>
+                        </div>
+                    </div>
+                    <div class="heatmap-footer">
+                        <div id="activity-heatmap-caption" class="heatmap-caption">Hover or tap any day to inspect chapters &amp; journal activity.</div>
+                        <div class="heatmap-legend" aria-label="Activity intensity scale">
+                            <span>Less</span>
+                            <span class="heatmap-swatch lvl-0" aria-hidden="true"></span>
+                            <span class="heatmap-swatch lvl-1" aria-hidden="true"></span>
+                            <span class="heatmap-swatch lvl-2" aria-hidden="true"></span>
+                            <span class="heatmap-swatch lvl-3" aria-hidden="true"></span>
+                            <span class="heatmap-swatch lvl-4" aria-hidden="true"></span>
+                            <span>More</span>
+                        </div>
+                    </div>
+                </section>
             </div>
         </section>
 
@@ -1606,8 +1625,8 @@
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="./public/firebase-client.js?v=20261202a"></script>
-    <script src="./public/format-chart.js?v=20261202a"></script>
-    <script src="./app.js?v=20261202a"></script>
+    <script src="./public/firebase-client.js?v=20261203a"></script>
+    <script src="./public/format-chart.js?v=20261203a"></script>
+    <script src="./app.js?v=20261203a"></script>
 </body>
 </html>

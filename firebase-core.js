@@ -85,6 +85,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   const {
     getAuth,
     initializeAuth,
+    setPersistence,
     browserLocalPersistence,
     indexedDBLocalPersistence,
     browserSessionPersistence,
@@ -128,14 +129,19 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       auth = initializeAuth(app, {
         popupRedirectResolver: browserPopupRedirectResolver,
         persistence: [
-          browserLocalPersistence,
           indexedDBLocalPersistence,
+          browserLocalPersistence,
           browserSessionPersistence,
           inMemoryPersistence,
         ],
       });
     } catch {
       auth = getAuth(app);
+      if (auth && typeof setPersistence === 'function') {
+        setPersistence(auth, indexedDBLocalPersistence)
+          .catch(() => setPersistence(auth, browserLocalPersistence))
+          .catch(() => {});
+      }
     }
   } catch (err) {
     initError = err instanceof Error ? err.message : String(err);
@@ -308,13 +314,36 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     await deletePersistedRecord(AUTH_REDIRECT_RECORD_KEY);
   }
 
+  const AUTH_REVOKED_CODES = new Set([
+    'auth/user-token-expired',
+    'auth/user-disabled',
+    'auth/invalid-user-token',
+    'auth/user-not-found',
+  ]);
+
   async function persistFirebaseUserSession(fbUser, forceRefresh = false) {
     if (!fbUser?.uid) return null;
     try {
-      const tokenResult = typeof fbUser.getIdTokenResult === 'function'
+      let tokenResult = typeof fbUser.getIdTokenResult === 'function'
         ? await fbUser.getIdTokenResult(forceRefresh)
         : { token: await fbUser.getIdToken(forceRefresh), expirationTime: null };
-      const parsedExp = tokenResult?.expirationTime ? Date.parse(tokenResult.expirationTime) : NaN;
+
+      let parsedExp = tokenResult?.expirationTime ? Date.parse(tokenResult.expirationTime) : NaN;
+      // Only perform a network refresh when the cached token is missing or expiring within 5 minutes
+      if (!forceRefresh && (!tokenResult?.token || (Number.isFinite(parsedExp) && parsedExp - Date.now() < 5 * 60 * 1000))) {
+        try {
+          tokenResult = typeof fbUser.getIdTokenResult === 'function'
+            ? await fbUser.getIdTokenResult(true)
+            : { token: await fbUser.getIdToken(true), expirationTime: null };
+          parsedExp = tokenResult?.expirationTime ? Date.parse(tokenResult.expirationTime) : NaN;
+        } catch (refreshErr) {
+          if (AUTH_REVOKED_CODES.has(refreshErr?.code || '')) {
+            throw refreshErr;
+          }
+          // Keep existing cached token if device is temporarily offline or waking up
+        }
+      }
+
       const expiresAt = Number.isFinite(parsedExp) ? parsedExp : Date.now() + 55 * 60 * 1000;
       const record = {
         uid: fbUser.uid,
@@ -331,12 +360,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       return record;
     } catch (err) {
       const code = err?.code || '';
-      if (
-        code === 'auth/user-token-expired'
-        || code === 'auth/user-disabled'
-        || code === 'auth/invalid-user-token'
-        || code === 'auth/user-not-found'
-      ) {
+      if (AUTH_REVOKED_CODES.has(code)) {
         await clearPersistedAuthSession();
         throw err;
       }
@@ -404,7 +428,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
-  function waitForFirebaseAuthHydration(timeoutMs = 1500) {
+  function waitForFirebaseAuthHydration(timeoutMs = 3000) {
     if (!auth) return Promise.resolve(null);
     if (auth.currentUser) return Promise.resolve(auth.currentUser);
     return new Promise(resolve => {
@@ -473,7 +497,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       const activeUser = redirectUser || auth.currentUser || null;
       if (activeUser) {
         try {
-          await persistFirebaseUserSession(activeUser, true);
+          await persistFirebaseUserSession(activeUser, false);
           await clearPendingOAuthFlow();
           return {
             status: 'authenticated',
@@ -482,17 +506,26 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
             redirectError: null,
           };
         } catch (tokenErr) {
-          try {
-            await signOut(auth);
-          } catch {
-            // Best-effort cleanup
+          if (AUTH_REVOKED_CODES.has(tokenErr?.code || '')) {
+            try {
+              await signOut(auth);
+            } catch {
+              // Best-effort cleanup
+            }
+            await clearPersistedAuthSession();
+            return {
+              status: 'expired',
+              user: null,
+              source: 'firebase-validation',
+              error: tokenErr,
+            };
           }
-          await clearPersistedAuthSession();
+          // Transient error (e.g. mobile browser waking offline): keep the active Firebase user signed in
           return {
-            status: 'expired',
-            user: null,
-            source: 'firebase-validation',
-            error: tokenErr,
+            status: 'authenticated',
+            user: activeUser,
+            source: redirectUser ? 'redirect' : 'firebase-sdk-offline',
+            redirectError: null,
           };
         }
       }
@@ -502,10 +535,10 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       if (persisted?.idToken) {
         const validation = await validateStoredTokenWithFirebase(persisted);
         if (validation.valid) {
-          // Token is genuinely valid in Firebase — wait briefly for SDK auth hydration on slow mobile browsers
-          const hydratedUser = await waitForFirebaseAuthHydration(1500);
+          // Token is genuinely valid in Firebase — wait for SDK IndexedDB hydration on mobile browsers
+          const hydratedUser = await waitForFirebaseAuthHydration(3000);
           if (hydratedUser) {
-            await persistFirebaseUserSession(hydratedUser, true).catch(() => {});
+            await persistFirebaseUserSession(hydratedUser, false).catch(() => {});
             await clearPendingOAuthFlow();
             return {
               status: 'authenticated',
@@ -523,9 +556,32 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
           };
         }
 
-        if (!validation.transient) {
-          await deletePersistedRecord(AUTH_SESSION_RECORD_KEY);
+        if (validation.transient) {
+          // Device is offline or switching networks — still allow local IndexedDB hydration to complete
+          const hydratedOfflineUser = await waitForFirebaseAuthHydration(2000);
+          if (hydratedOfflineUser) {
+            return {
+              status: 'authenticated',
+              user: hydratedOfflineUser,
+              source: 'offline-hydrated',
+              redirectError: null,
+            };
+          }
+          return {
+            status: 'offline-cached',
+            user: null,
+            cachedProfile: {
+              uid: persisted.uid,
+              email: persisted.email || '',
+              displayName: persisted.displayName || '',
+              photoURL: persisted.photoURL || '',
+            },
+            source: 'persisted-offline',
+            redirectError,
+          };
         }
+
+        await deletePersistedRecord(AUTH_SESSION_RECORD_KEY);
       }
 
       if (pendingFlow) {
@@ -852,12 +908,15 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       throw new Error(initError || 'Firebase Auth is not initialized.');
     }
     markPendingOAuthFlowSync('popup');
-    const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
-    if (result?.user) {
-      await persistFirebaseUserSession(result.user, false).catch(() => {});
+    try {
+      const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+      if (result?.user) {
+        await persistFirebaseUserSession(result.user, false).catch(() => {});
+      }
+      return result.user;
+    } finally {
+      await clearPendingOAuthFlow().catch(() => {});
     }
-    await clearPendingOAuthFlow();
-    return result.user;
   }
 
   async function signInWithGoogleRedirect() {
@@ -865,6 +924,11 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       throw new Error(initError || 'Firebase Auth is not initialized.');
     }
     markPendingOAuthFlowSync('redirect');
+    if (typeof setPersistence === 'function') {
+      await setPersistence(auth, indexedDBLocalPersistence)
+        .catch(() => setPersistence(auth, browserLocalPersistence))
+        .catch(() => {});
+    }
     await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
   }
 
