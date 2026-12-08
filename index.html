@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./style.css?v=20261208b">
-    <link rel="modulepreload" href="./firebase-browser.js?v=20261208b">
-    <link rel="modulepreload" href="./firebase-core.js?v=20261208b">
+    <link rel="stylesheet" href="./style.css?v=20261208c">
+    <link rel="modulepreload" href="./firebase-browser.js?v=20261208c">
+    <link rel="modulepreload" href="./firebase-core.js?v=20261208c">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -320,7 +320,7 @@
 
                         <div class="field-group">
                             <label for="custom-url" class="field-label">Where you read it</label>
-                            <input type="url" id="custom-url" placeholder="Optional link (Webtoon, Tapas, Goodreads...)" autocomplete="off" maxlength="500">
+                            <input type="text" inputmode="url" id="custom-url" placeholder="Optional link (webtoons.com, tapas.io, ...)" autocomplete="off" maxlength="500">
                         </div>
 
                         <div class="field-group">
@@ -805,7 +805,7 @@
 
                 <div class="field-group">
                     <label for="edit-shop-url" class="field-label">Reading / info link</label>
-                    <input type="url" id="edit-shop-url" placeholder="https://..." maxlength="500">
+                    <input type="text" inputmode="url" id="edit-shop-url" placeholder="https://webtoons.com/... or paste any site" autocomplete="off" maxlength="500">
                 </div>
 
                 <div class="field-group">
@@ -1149,6 +1149,11 @@
                         <label for="prompt-total" class="field-label" id="prompt-total-label">Total (optional)</label>
                         <input type="number" id="prompt-total" min="0" max="99999" step="1" placeholder="Optional">
                     </div>
+                </div>
+
+                <div class="field-group" id="prompt-link-group">
+                    <label for="prompt-shop-url" class="field-label">Reading link <span class="field-opt">(optional)</span></label>
+                    <input type="text" inputmode="url" id="prompt-shop-url" placeholder="Paste reading link (webtoons.com, tapas.io, ...)" autocomplete="off" maxlength="500">
                 </div>
 
                 <div class="modal-actions">
@@ -1692,9 +1697,9 @@
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="./public/firebase-client.js?v=20261208b"></script>
-    <script src="./public/format-chart.js?v=20261208b"></script>
-    <script src="./public/shelf-pdf.js?v=20261208b"></script>
-    <script src="./app.js?v=20261208b"></script>
+    <script src="./public/firebase-client.js?v=20261208c"></script>
+    <script src="./public/format-chart.js?v=20261208c"></script>
+    <script src="./public/shelf-pdf.js?v=20261208c"></script>
+    <script src="./app.js?v=20261208c"></script>
 </body>
 </html>

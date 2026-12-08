@@ -225,12 +225,21 @@ function checkRateLimit(req, res, next) {
 }
 
 function sanitizeHttpsUrl(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file|blob|mailto|tel):/i.test(trimmed)) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+([/:?#].*)?$/.test(trimmed) ? `https://${trimmed}` : '');
+  if (!candidate) return null;
   try {
-    const parsed = new URL(raw.trim());
+    const parsed = new URL(candidate);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return null;
     parsed.protocol = 'https:';
-    return parsed.toString();
+    const str = parsed.toString();
+    return str.length <= 500 ? str : null;
   } catch {
     return null;
   }

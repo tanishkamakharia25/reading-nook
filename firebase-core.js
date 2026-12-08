@@ -645,10 +645,18 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   testConnection();
 
   function sanitizeHttpsOrEmpty(raw, maxLen = 500) {
-    if (typeof raw !== 'string' || !raw.trim()) return '';
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^(javascript|data|vbscript|file|blob|mailto|tel):/i.test(trimmed)) return '';
+    const candidate = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+([/:?#].*)?$/.test(trimmed) ? `https://${trimmed}` : '');
+    if (!candidate) return '';
     try {
-      const parsed = new URL(raw.trim());
+      const parsed = new URL(candidate);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+      if (!parsed.hostname || !parsed.hostname.includes('.')) return '';
       parsed.protocol = 'https:';
       const str = parsed.toString();
       return str.length <= maxLen ? str : '';
@@ -764,6 +772,25 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   function getBookDocId(bookId) {
     const safeNum = Math.max(1, Math.floor(Number(bookId) || Date.now()));
     return `book_${safeNum}`;
+  }
+
+  function resolveBookDocId(bookId, fallbackBook = null) {
+    const candidate = fallbackBook && typeof fallbackBook.docId === 'string'
+      ? fallbackBook.docId.trim()
+      : '';
+    if (candidate && candidate.length <= 128 && /^[a-zA-Z0-9_\-]+$/.test(candidate)) {
+      return candidate;
+    }
+    return getBookDocId(bookId);
+  }
+
+  function isNotFoundFirestoreError(error) {
+    const code = String(error?.code || '').toLowerCase();
+    const message = String(error?.message || '').toLowerCase();
+    return code === 'not-found'
+      || code === 'firestore/not-found'
+      || message.includes('no document to update')
+      || message.includes('not_found');
   }
 
   const profileEnsureInFlight = new Map();
@@ -960,6 +987,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
                 : 'novel');
           return {
             id: data.id,
+            docId: d.id,
             title: data.title,
             author: data.author,
             format: inferredFormat,
@@ -1035,9 +1063,9 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
-  async function updateBookStatus(uid, bookId, newStatus, extra = {}) {
+  async function updateBookStatus(uid, bookId, newStatus, extra = {}, fallbackBook = null) {
     const status = ALLOWED_STATUSES.has(newStatus) ? newStatus : 'tbr';
-    const docId = getBookDocId(bookId);
+    const docId = resolveBookDocId(bookId, fallbackBook);
     const bookPath = `users/${uid}/books/${docId}`;
     const payload = {
       status,
@@ -1050,6 +1078,10 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     try {
       await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
     } catch (error) {
+      if (isNotFoundFirestoreError(error) && fallbackBook && typeof fallbackBook === 'object') {
+        await createBook(uid, { ...fallbackBook, status, ...extra });
+        return;
+      }
       handleFirestoreError(error, OperationType.UPDATE, bookPath);
     }
   }
@@ -1091,8 +1123,8 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
-  async function updateBookDetails(uid, bookId, updates) {
-    const docId = getBookDocId(bookId);
+  async function updateBookDetails(uid, bookId, updates, fallbackBook = null) {
+    const docId = resolveBookDocId(bookId, fallbackBook);
     const bookPath = `users/${uid}/books/${docId}`;
     const payload = { updatedAt: serverTimestamp() };
 
@@ -1157,6 +1189,10 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     try {
       await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
     } catch (error) {
+      if (isNotFoundFirestoreError(error) && fallbackBook && typeof fallbackBook === 'object') {
+        await createBook(uid, { ...fallbackBook, ...updates });
+        return;
+      }
       handleFirestoreError(error, OperationType.UPDATE, bookPath);
     }
   }

@@ -491,14 +491,59 @@ async function syncBooksToServer(books) {
 }
 
 function sanitizeSafeUrl(raw) {
-    if (typeof raw !== 'string' || !raw.trim()) return null;
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^(javascript|data|vbscript|file|blob|mailto|tel):/i.test(trimmed)) return null;
+    const candidate = /^https?:\/\//i.test(trimmed)
+        ? trimmed
+        : (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+([/:?#].*)?$/.test(trimmed) ? `https://${trimmed}` : '');
+    if (!candidate) return null;
     try {
-        const parsed = new URL(raw.trim());
+        const parsed = new URL(candidate);
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+        if (!parsed.hostname || !parsed.hostname.includes('.')) return null;
         parsed.protocol = 'https:';
-        return parsed.toString();
+        const str = parsed.toString();
+        return str.length <= 500 ? str : null;
     } catch {
         return null;
+    }
+}
+
+function isDefaultGeneratedBookLink(url) {
+    if (!url || typeof url !== 'string') return true;
+    const trimmed = url.trim();
+    if (!trimmed) return true;
+    return trimmed.startsWith('https://anilist.co/search/manga?search=')
+        || trimmed.startsWith('https://www.amazon.in/s?k=');
+}
+
+function formatReadingLinkDisplay(book) {
+    const format = getBookFormat(book);
+    const defaultUrl = getDefaultBookLink(book.title || '', book.author || '', format);
+    const safeUrl = sanitizeSafeUrl(book.shopUrl) || defaultUrl;
+    const isCustom = !isDefaultGeneratedBookLink(safeUrl);
+    if (!isCustom) {
+        return {
+            href: safeUrl,
+            hostLabel: (format === 'manhwa' || format === 'manhua' || format === 'manga') ? 'AniList' : 'Find',
+            isCustom: false
+        };
+    }
+    try {
+        const host = new URL(safeUrl).hostname.replace(/^www\./i, '');
+        return {
+            href: safeUrl,
+            hostLabel: host || 'Read link',
+            isCustom: true
+        };
+    } catch {
+        return {
+            href: safeUrl,
+            hostLabel: 'Read link',
+            isCustom: true
+        };
     }
 }
 
@@ -1581,7 +1626,7 @@ async function stepBookProgress(bookId, delta = 1) {
         try {
             await window.ReadingNookFirebase.updateBookDetails(currentUser.id, bookId, {
                 progressCurrent: nextVal
-            });
+            }, book);
         } catch (err) {
             showToast(formatSyncError(err));
             return;
@@ -1842,7 +1887,7 @@ async function moveStatus(id, newStatus) {
 
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
-            await window.ReadingNookFirebase.updateBookStatus(currentUser.id, id, newStatus, extra);
+            await window.ReadingNookFirebase.updateBookStatus(currentUser.id, id, newStatus, extra, book);
         } catch (err) {
             showToast(formatSyncError(err));
             return;
@@ -2351,7 +2396,7 @@ async function handleEditBookSubmit(event) {
 
     try {
         if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
-            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, book.id, updates);
+            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, book.id, updates, book);
         } else {
             library = library.map(b => (b.id === book.id ? { ...b, ...updates } : b));
             updateUI({ persist: true });
@@ -3231,19 +3276,22 @@ function startTbrJarPick() {
 /* ==========================================================================
    Ask-Later Progress Prompt (Series Parts for Novels / Chapters for Comics)
    ========================================================================== */
-function openProgressPrompt(bookId, { moveToReading = false } = {}) {
+function openProgressPrompt(bookId, { moveToReading = false, focusLink = false } = {}) {
     const book = library.find(b => b.id === bookId);
     if (!book) return;
 
     const mode = getProgressMode(book);
     if (mode === 'none') return;
 
-    progressPromptState = { bookId, moveToReading };
+    const existingUrl = sanitizeSafeUrl(book.shopUrl) || '';
+    const initialCustomUrl = existingUrl && !isDefaultGeneratedBookLink(existingUrl) ? existingUrl : '';
+
+    progressPromptState = { bookId, moveToReading, initialCustomUrl };
     const isPart = mode === 'part';
 
-    document.getElementById('progress-prompt-title').textContent = isPart
-        ? 'Which part of the series?'
-        : 'Which chapter are you on?';
+    document.getElementById('progress-prompt-title').textContent = focusLink
+        ? 'Reading link & chapter'
+        : (isPart ? 'Which part of the series?' : 'Which chapter are you on?');
     document.getElementById('progress-prompt-subtitle').textContent = `${book.title} — ${book.author}`;
     document.getElementById('prompt-current-label').textContent = isPart ? 'Current book / part' : 'Current chapter';
     document.getElementById('prompt-total-label').textContent = isPart ? 'Total parts (opt.)' : 'Total chapters (opt.)';
@@ -3252,12 +3300,21 @@ function openProgressPrompt(bookId, { moveToReading = false } = {}) {
 
     const curInput = document.getElementById('prompt-current');
     const totInput = document.getElementById('prompt-total');
-    curInput.value = book.progressCurrent > 0 ? String(book.progressCurrent) : '1';
+    const linkInput = document.getElementById('prompt-shop-url');
+    curInput.value = book.progressCurrent > 0 ? String(book.progressCurrent) : (focusLink ? '0' : '1');
     totInput.value = book.progressTotal > 0 ? String(book.progressTotal) : '';
+    if (linkInput) {
+        linkInput.value = initialCustomUrl;
+    }
 
     document.getElementById('progress-prompt-overlay').classList.add('is-open');
-    curInput.focus();
-    curInput.select();
+    if (focusLink && linkInput) {
+        linkInput.focus();
+        linkInput.select();
+    } else {
+        curInput.focus();
+        curInput.select();
+    }
 }
 
 function closeProgressPrompt() {
@@ -3273,15 +3330,22 @@ async function skipProgressPrompt() {
     const book = library.find(b => b.id === state.bookId);
     if (!book) return;
 
+    const extra = {};
+    if (!book.startedDate) extra.startedDate = getTodayIsoDate();
+    if (book.status === 'read') {
+        extra.rereadCount = Math.min(99, (Number(book.rereadCount) || 0) + 1);
+        extra.startedDate = getTodayIsoDate();
+    }
+
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
-            await window.ReadingNookFirebase.updateBookStatus(currentUser.id, book.id, 'reading');
+            await window.ReadingNookFirebase.updateBookStatus(currentUser.id, book.id, 'reading', extra, book);
         } catch (err) {
             showToast(formatSyncError(err));
             return;
         }
     } else {
-        library = library.map(b => (b.id === book.id ? { ...b, status: 'reading' } : b));
+        library = library.map(b => (b.id === book.id ? { ...b, status: 'reading', ...extra } : b));
         updateUI({ persist: true });
     }
     showToast(`Moved "${book.title}" to Nightstand.`);
@@ -3290,22 +3354,51 @@ async function skipProgressPrompt() {
 async function handleProgressPromptSubmit(event) {
     event.preventDefault();
     if (!progressPromptState) return;
-    const { bookId, moveToReading } = progressPromptState;
+    const { bookId, moveToReading, initialCustomUrl = '' } = progressPromptState;
     const book = library.find(b => b.id === bookId);
     if (!book) return;
 
     const saveBtn = document.getElementById('prompt-save-btn');
+    const linkInput = document.getElementById('prompt-shop-url');
     const progressCurrent = Math.max(0, Math.min(99999, Math.floor(Number(document.getElementById('prompt-current').value) || 0)));
     const progressTotal = Math.max(0, Math.min(99999, Math.floor(Number(document.getElementById('prompt-total').value) || 0)));
+    const rawLink = (linkInput?.value || '').trim();
+
+    let resolvedShopUrl = null;
+    if (rawLink) {
+        const cleanLink = sanitizeSafeUrl(rawLink);
+        if (!cleanLink) {
+            showToast('Enter a valid reading link (like webtoons.com/... or https://...).');
+            linkInput?.focus();
+            return;
+        }
+        if (cleanLink !== initialCustomUrl) {
+            resolvedShopUrl = cleanLink;
+        }
+    } else if (initialCustomUrl) {
+        resolvedShopUrl = getDefaultBookLink(book.title || '', book.author || '', getBookFormat(book));
+    }
 
     const prevProgressCurrent = Math.max(0, Math.floor(Number(book.progressCurrent) || 0));
     const updates = { progressCurrent, progressTotal };
-    if (moveToReading) updates.status = 'reading';
+    if (resolvedShopUrl) {
+        updates.shopUrl = resolvedShopUrl;
+    }
+    if (moveToReading) {
+        updates.status = 'reading';
+        if (!book.startedDate) {
+            updates.startedDate = getTodayIsoDate();
+        }
+        if (book.status === 'read') {
+            updates.rereadCount = Math.min(99, (Number(book.rereadCount) || 0) + 1);
+            updates.startedDate = getTodayIsoDate();
+        }
+    }
 
     saveBtn.disabled = true;
     try {
         if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
-            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, book.id, updates);
+            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, book.id, updates, book);
         } else {
             library = library.map(b => (b.id === book.id ? { ...b, ...updates } : b));
             updateUI({ persist: true });
@@ -3321,7 +3414,9 @@ async function handleProgressPromptSubmit(event) {
         const progressLabel = mode === 'part' ? `Part ${progressCurrent}` : `Ch. ${progressCurrent}`;
         showToast(moveToReading
             ? `Started "${book.title}" at ${progressLabel}.`
-            : `Updated "${book.title}" to ${progressLabel}.`);
+            : (resolvedShopUrl && progressCurrent === prevProgressCurrent
+                ? `Saved reading link for "${book.title}".`
+                : `Updated "${book.title}" to ${progressLabel}.`));
     } catch (err) {
         showToast(formatSyncError(err));
     } finally {
@@ -3408,9 +3503,28 @@ document.addEventListener('keydown', event => {
    Account Authentication & Profile Customization
    ========================================================================== */
 function formatSyncError(err) {
-    const msg = err instanceof Error ? err.message : String(err || '');
-    if (msg.includes('Quota exceeded')) {
-        return 'Daily Firestore free-tier quota reached. Quota resets tomorrow.';
+    const raw = err instanceof Error ? err.message : String(err || '');
+    let detail = raw;
+    try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.error === 'string') {
+            detail = parsed.error;
+        }
+    } catch {
+        // Non-JSON error message
+    }
+    const lower = detail.toLowerCase();
+    if (lower.includes('quota exceeded') || lower.includes('resource-exhausted')) {
+        return 'Daily cloud sync quota reached. Quota resets tomorrow.';
+    }
+    if (lower.includes('offline') || lower.includes('network') || lower.includes('unavailable')) {
+        return 'You appear to be offline. Reconnect and try saving again.';
+    }
+    if (lower.includes('unauthenticated') || lower.includes('auth')) {
+        return 'Your sign-in session refreshed. Please sign in again to save.';
+    }
+    if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
+        return 'Permission error while syncing. Try refreshing the page and saving again.';
     }
     return 'Could not save changes right now. Please try again.';
 }
@@ -3666,7 +3780,7 @@ function loadInitialAuthHydratingHint() {
 }
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js?v=20261208b')
+    return import('./firebase-browser.js?v=20261208c')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -4428,15 +4542,16 @@ function buildBookActionsHtml(book) {
         </button>
     `);
 
-    const safeShopUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title || '', book.author || '', format);
-
-    buttons.push(`
-        <a href="${escapeHtml(safeShopUrl)}" target="_blank" rel="noopener noreferrer" class="card-btn card-btn-icon" aria-label="Open reading link for ${escapeHtml(book.title)}" title="Open reading / info link">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path d="M11.5 4.5H15.5V8.5M15.2 4.8L9.5 10.5M8 5.5H5.5C4.67 5.5 4 6.17 4 7V14.5C4 15.33 4.67 16 5.5 16H13C13.83 16 14.5 15.33 14.5 14.5V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-        </a>
-    `);
+    if (format === 'novel') {
+        const safeShopUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title || '', book.author || '', format);
+        buttons.push(`
+            <a href="${escapeHtml(safeShopUrl)}" target="_blank" rel="noopener noreferrer" class="card-btn card-btn-icon" aria-label="Open reading link for ${escapeHtml(book.title)}" title="Open reading / info link">
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M11.5 4.5H15.5V8.5M15.2 4.8L9.5 10.5M8 5.5H5.5C4.67 5.5 4 6.17 4 7V14.5C4 15.33 4.67 16 5.5 16H13C13.83 16 14.5 15.33 14.5 14.5V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </a>
+        `);
+    }
 
     buttons.push(`
         <button type="button" class="card-btn card-btn-icon card-btn-remove" onclick="requestDeleteBook(${book.id})" aria-label="Remove ${escapeHtml(book.title)}" title="Remove title">
@@ -4450,12 +4565,14 @@ function buildBookActionsHtml(book) {
 }
 
 function buildBookProgressHtml(book) {
+    const format = getBookFormat(book);
     const mode = getProgressMode(book);
     if (mode === 'none') return '';
 
+    const isSerialized = format !== 'novel';
     const current = Math.max(0, Math.floor(Number(book.progressCurrent) || 0));
     const total = Math.max(0, Math.floor(Number(book.progressTotal) || 0));
-    const shouldShow = book.status === 'reading' || current > 0;
+    const shouldShow = isSerialized || book.status === 'reading' || current > 0;
     if (!shouldShow) return '';
 
     const isPart = mode === 'part';
@@ -4465,7 +4582,7 @@ function buildBookProgressHtml(book) {
             ? (total > 0 ? `Part ${current} of ${total}` : `Part ${current}`)
             : (total > 0 ? `Ch. ${current} / ${total}` : `Ch. ${current}`);
     } else {
-        progressText = isPart ? 'Set series part' : 'Set chapter';
+        progressText = isPart ? 'Part 0' : 'Ch. 0';
     }
 
     const pct = total > 0 && current > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
@@ -4473,18 +4590,44 @@ function buildBookProgressHtml(book) {
         ? `<span class="progress-mini-track" aria-hidden="true"><span class="progress-mini-fill" style="width: ${pct}%"></span></span>`
         : '';
 
-    const stepLabel = isPart ? '+1 Part' : '+1 ch';
-    const stepBtnHtml = book.status === 'reading'
-        ? `<button type="button" class="progress-step-btn" onclick="stepBookProgress(${book.id}, 1)" title="Increment ${isPart ? 'series part' : 'chapter'}">${stepLabel}</button>`
+    const canStep = isSerialized || book.status === 'reading';
+    const minusBtnHtml = canStep && current > 0
+        ? `<button type="button" class="progress-step-btn progress-step-minus" onclick="stepBookProgress(${book.id}, -1)" aria-label="Previous ${isPart ? 'part' : 'chapter'} for ${escapeHtml(book.title)}" title="Previous ${isPart ? 'part' : 'chapter'}">−</button>`
+        : '';
+    const plusBtnHtml = canStep
+        ? `<button type="button" class="progress-step-btn" onclick="stepBookProgress(${book.id}, 1)" aria-label="Next ${isPart ? 'part' : 'chapter'} for ${escapeHtml(book.title)}" title="Mark next ${isPart ? 'part' : 'chapter'} read">+1</button>`
         : '';
 
+    let linkClusterHtml = '';
+    if (isSerialized) {
+        const linkInfo = formatReadingLinkDisplay(book);
+        const linkLabel = linkInfo.isCustom ? linkInfo.hostLabel : `Find on ${linkInfo.hostLabel}`;
+        const addLinkBtnHtml = !linkInfo.isCustom
+            ? `<button type="button" class="book-set-link-btn" onclick="openProgressPrompt(${book.id}, { focusLink: true })" title="Paste your reading link for ${escapeHtml(book.title)}">+ Add link</button>`
+            : '';
+        linkClusterHtml = `
+            <span class="book-tracker-divider" aria-hidden="true"></span>
+            <div class="book-link-cluster">
+                <a href="${escapeHtml(linkInfo.href)}" target="_blank" rel="noopener noreferrer" class="book-read-link ${linkInfo.isCustom ? 'is-custom' : ''}" title="${escapeHtml(linkInfo.href)}">
+                    <span class="book-read-link-host">${escapeHtml(linkLabel)}</span>
+                    <span class="book-read-link-arrow" aria-hidden="true">↗</span>
+                </a>
+                ${addLinkBtnHtml}
+            </div>
+        `;
+    }
+
     return `
-        <div class="book-progress-row">
-            <button type="button" class="book-progress-trigger mono-num" onclick="openProgressPrompt(${book.id})" title="Click to update ${isPart ? 'series part' : 'chapter'}">
-                <span>${progressText}</span>
-                ${barHtml}
-            </button>
-            ${stepBtnHtml}
+        <div class="book-progress-row ${isSerialized ? 'is-serialized-tracker' : ''}">
+            <div class="book-chapter-cluster">
+                ${minusBtnHtml}
+                <button type="button" class="book-progress-trigger mono-num" onclick="openProgressPrompt(${book.id})" title="Edit ${isPart ? 'series part' : 'chapter & reading link'}">
+                    <span>${progressText}</span>
+                    ${barHtml}
+                </button>
+                ${plusBtnHtml}
+            </div>
+            ${linkClusterHtml}
         </div>
     `;
 }
@@ -6845,7 +6988,8 @@ function renderReleaseSchedule() {
             const rowsHtml = hiatus.map(book => {
                 const format = getBookFormat(book);
                 const formatLabel = getFormatMeta(format).label;
-                const readUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title, book.author, format);
+                const linkInfo = formatReadingLinkDisplay(book);
+                const readLinkText = linkInfo.isCustom ? `${linkInfo.hostLabel} ↗` : 'Read ↗';
                 const chLabel = book.progressCurrent > 0 ? `Paused at Ch. ${book.progressCurrent}` : 'Not started';
                 const coverTint = getGenreColor((book.genres && book.genres[0]) || 'Fantasy');
                 const safeCover = sanitizeSafeUrl(book.cover);
@@ -6871,7 +7015,7 @@ function renderReleaseSchedule() {
                         <div class="release-drop-actions">
                             <button type="button" class="btn-secondary btn-compact" onclick="toggleBookHiatus(${book.id})" title="Mark back to ongoing">Resume</button>
                             <button type="button" class="btn-subtle btn-compact" onclick="openEditModal(${book.id})" title="Edit hiatus note">Note</button>
-                            <a href="${escapeHtml(readUrl)}" target="_blank" rel="noopener noreferrer" class="release-read-link">Read ↗</a>
+                            <a href="${escapeHtml(linkInfo.href)}" target="_blank" rel="noopener noreferrer" class="release-read-link" title="${escapeHtml(linkInfo.href)}">${escapeHtml(readLinkText)}</a>
                         </div>
                     </article>
                 `;
@@ -6889,7 +7033,8 @@ function renderReleaseSchedule() {
             const rowsHtml = todayDrops.map(book => {
                 const format = getBookFormat(book);
                 const formatLabel = getFormatMeta(format).label;
-                const readUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title, book.author, format);
+                const linkInfo = formatReadingLinkDisplay(book);
+                const readLinkText = linkInfo.isCustom ? `${linkInfo.hostLabel} ↗` : 'Read ↗';
                 const chLabel = book.progressCurrent > 0 ? `Ch. ${book.progressCurrent}` : 'Not started';
                 const coverTint = getGenreColor((book.genres && book.genres[0]) || 'Fantasy');
                 const safeCover = sanitizeSafeUrl(book.cover);
@@ -6910,7 +7055,7 @@ function renderReleaseSchedule() {
                         </div>
                         <div class="release-drop-actions">
                             <button type="button" class="btn-secondary btn-compact mono-num" onclick="stepBookProgress(${book.id}, 1)" title="Mark next chapter read">+1 ch</button>
-                            <a href="${escapeHtml(readUrl)}" target="_blank" rel="noopener noreferrer" class="release-read-link">Read ↗</a>
+                            <a href="${escapeHtml(linkInfo.href)}" target="_blank" rel="noopener noreferrer" class="release-read-link" title="${escapeHtml(linkInfo.href)}">${escapeHtml(readLinkText)}</a>
                         </div>
                     </article>
                 `;

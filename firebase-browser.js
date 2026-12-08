@@ -1,7 +1,7 @@
 import * as firebaseApp from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import * as firebaseAuth from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import * as firebaseFirestore from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import { createFirebaseClient } from './firebase-core.js?v=20261208b';
+import { createFirebaseClient } from './firebase-core.js?v=20261208c';
 
 async function initBrowserFirebase() {
   if (typeof window !== 'undefined' && window.ReadingNookFirebase?.signInWithGoogle) {
