@@ -1014,18 +1014,22 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   async function createBooksBatch(uid, books) {
     if (!Array.isArray(books) || !books.length) return;
     const colPath = `users/${uid}/books`;
+    const BATCH_LIMIT = 450;
     try {
-      const batch = writeBatch(db);
-      books.slice(0, 200).forEach(book => {
-        const normalized = normalizeBookForFirestore(book, uid);
-        const docId = getBookDocId(normalized.id);
-        batch.set(doc(db, 'users', uid, 'books', docId), {
-          ...normalized,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+      for (let i = 0; i < books.length; i += BATCH_LIMIT) {
+        const chunk = books.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach(book => {
+          const normalized = normalizeBookForFirestore(book, uid);
+          const docId = getBookDocId(normalized.id);
+          batch.set(doc(db, 'users', uid, 'books', docId), {
+            ...normalized,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
         });
-      });
-      await batch.commit();
+        await batch.commit();
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, colPath);
     }
@@ -1170,12 +1174,16 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
   async function clearUserBooks(uid, bookIds) {
     if (!Array.isArray(bookIds) || !bookIds.length) return;
     const colPath = `users/${uid}/books`;
+    const BATCH_LIMIT = 450;
     try {
-      const batch = writeBatch(db);
-      bookIds.forEach(id => {
-        batch.delete(doc(db, 'users', uid, 'books', getBookDocId(id)));
-      });
-      await batch.commit();
+      for (let i = 0; i < bookIds.length; i += BATCH_LIMIT) {
+        const chunk = bookIds.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach(id => {
+          batch.delete(doc(db, 'users', uid, 'books', getBookDocId(id)));
+        });
+        await batch.commit();
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, colPath);
     }

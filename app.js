@@ -3666,7 +3666,7 @@ function loadInitialAuthHydratingHint() {
 }
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js?v=20261203a')
+    return import('./firebase-browser.js?v=20261208b')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -4363,6 +4363,8 @@ function buildBookCoverHtml(book, mainColor) {
                     src="${escapeHtml(safeCover)}"
                     alt="Cover for ${escapeHtml(book.title)}"
                     class="book-cover"
+                    loading="lazy"
+                    decoding="async"
                     referrerpolicy="no-referrer"
                     data-initial="${initial}"
                     data-color="${escapeHtml(mainColor)}"
@@ -4610,6 +4612,7 @@ function syncReadViewButtons() {
 function setReadShelfView(mode) {
     readShelfView = mode === 'spines' ? 'spines' : 'cards';
     localStorage.setItem(READ_VIEW_KEY, readShelfView);
+    shelfVisibleLimits.read = getDefaultShelfPageSize('read');
     syncReadViewButtons();
     updateUI();
 }
@@ -4670,9 +4673,105 @@ function renderBookshelfSpines(books) {
     </div>`;
 }
 
+const SHELF_PAGE_SIZE = 24;
+const SHELF_SPINES_PAGE_SIZE = 56;
+const shelfVisibleLimits = {
+    reading: SHELF_PAGE_SIZE,
+    tbr: SHELF_PAGE_SIZE,
+    read: SHELF_PAGE_SIZE,
+    dnf: SHELF_PAGE_SIZE
+};
+let lastShelfFilterSignature = '';
+
+function getDefaultShelfPageSize(shelf) {
+    return shelf === 'read' && readShelfView === 'spines'
+        ? SHELF_SPINES_PAGE_SIZE
+        : SHELF_PAGE_SIZE;
+}
+
+function getShelfVisibleLimit(shelf) {
+    const base = getDefaultShelfPageSize(shelf);
+    const current = shelfVisibleLimits[shelf];
+    return typeof current === 'number' && current >= base ? current : base;
+}
+
+function resetShelfVisibleLimits() {
+    shelfVisibleLimits.reading = getDefaultShelfPageSize('reading');
+    shelfVisibleLimits.tbr = getDefaultShelfPageSize('tbr');
+    shelfVisibleLimits.read = getDefaultShelfPageSize('read');
+    shelfVisibleLimits.dnf = getDefaultShelfPageSize('dnf');
+}
+
+function showMoreShelfItems(shelf, mode = 'step') {
+    if (!Object.prototype.hasOwnProperty.call(shelfVisibleLimits, shelf)) return;
+    const step = getDefaultShelfPageSize(shelf);
+    if (mode === 'all') {
+        shelfVisibleLimits[shelf] = Number.MAX_SAFE_INTEGER;
+    } else {
+        shelfVisibleLimits[shelf] = getShelfVisibleLimit(shelf) + step;
+    }
+    updateUI();
+}
+
+function collapseShelfItems(shelf) {
+    if (!Object.prototype.hasOwnProperty.call(shelfVisibleLimits, shelf)) return;
+    shelfVisibleLimits[shelf] = getDefaultShelfPageSize(shelf);
+    updateUI();
+    const section = document.getElementById(`section-${shelf}`);
+    if (section) {
+        const rect = section.getBoundingClientRect();
+        if (rect.top < 0) {
+            section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }
+}
+
+function buildShelfPaginationHtml(shelf, shownCount, totalCount) {
+    const baseSize = getDefaultShelfPageSize(shelf);
+    if (totalCount <= baseSize) return '';
+
+    const remaining = totalCount - shownCount;
+    const nextBatch = Math.min(baseSize, remaining);
+    const buttons = [];
+
+    if (remaining > 0) {
+        buttons.push(
+            `<button type="button" class="btn-secondary btn-compact" onclick="showMoreShelfItems('${shelf}', 'step')">Show ${nextBatch} more</button>`
+        );
+        if (remaining > baseSize) {
+            buttons.push(
+                `<button type="button" class="btn-subtle btn-compact" onclick="showMoreShelfItems('${shelf}', 'all')">Show all (${totalCount})</button>`
+            );
+        }
+    }
+
+    if (shownCount > baseSize) {
+        buttons.push(
+            `<button type="button" class="btn-subtle btn-compact" onclick="collapseShelfItems('${shelf}')">Show fewer</button>`
+        );
+    }
+
+    return `
+        <div class="shelf-pagination-bar">
+            <span class="shelf-pagination-meta mono-num">Showing ${shownCount} of ${totalCount}</span>
+            <div class="shelf-pagination-actions">
+                ${buttons.join('')}
+            </div>
+        </div>
+    `;
+}
+
 function updateUI({ persist = false } = {}) {
     if (persist) {
         saveLibrary();
+    }
+
+    const searchVal = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
+    const sortVal = document.getElementById('sort-select')?.value || '';
+    const filterSignature = `${searchVal}||${activeFormatFilter}||${activeGenreFilter || ''}||${sortVal}`;
+    if (filterSignature !== lastShelfFilterSignature) {
+        lastShelfFilterSignature = filterSignature;
+        resetShelfVisibleLimits();
     }
 
     const books = getSortedFilteredBooks();
@@ -4697,10 +4796,17 @@ function updateUI({ persist = false } = {}) {
         countEl.textContent = items.length;
         if (!items.length) {
             container.innerHTML = `<p class="empty-shelf-note">${emptyCopy[shelf]}</p>`;
-        } else if (shelf === 'read' && readShelfView === 'spines') {
-            container.innerHTML = renderBookshelfSpines(items);
+            return;
+        }
+
+        const limit = getShelfVisibleLimit(shelf);
+        const visibleItems = items.slice(0, limit);
+        const paginationHtml = buildShelfPaginationHtml(shelf, visibleItems.length, items.length);
+
+        if (shelf === 'read' && readShelfView === 'spines') {
+            container.innerHTML = `${renderBookshelfSpines(visibleItems)}${paginationHtml}`;
         } else {
-            container.innerHTML = items.map(renderBookCard).join('');
+            container.innerHTML = `${visibleItems.map(renderBookCard).join('')}${paginationHtml}`;
         }
     });
 

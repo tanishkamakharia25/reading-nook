@@ -41,7 +41,7 @@ const ALLOWED_GENRES = new Set([
 const GENRE_LABEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9 &/\-'()]*$/;
 const MAX_CUSTOM_GENRES = 30;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_BOOKS_PER_USER = 500;
+const MAX_BOOKS_PER_USER = 2500;
 
 function sanitizeGenreLabel(raw) {
   if (typeof raw !== 'string') return '';
@@ -373,7 +373,7 @@ function publicUser(user) {
   };
 }
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 // Block access to server source, config, and private data files (allow static avatar images)
 const BLOCKED_FILES = new Set([

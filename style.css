@@ -7049,6 +7049,57 @@ body.theme-candlelight .bookshelf-plank {
     }
 }
 
+/* ==========================================================================
+   Per-Shelf Incremental Pagination (Show More / Show Fewer)
+   ========================================================================== */
+.shelf-pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+.shelf-pagination-meta {
+    font-size: 0.8rem;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.shelf-pagination-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.shelf-pagination-actions .btn-compact {
+    white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+    .shelf-pagination-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .shelf-pagination-actions {
+        display: flex;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .shelf-pagination-actions .btn-compact {
+        flex: 1;
+        min-height: 44px;
+        justify-content: center;
+    }
+}
+
 @media (max-width: 350px) {
     .metrics-row {
         grid-template-columns: repeat(2, minmax(0, 1fr));
