@@ -1319,7 +1319,7 @@ async function applyCoverToBook(bookId, coverUrl) {
 
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
-            await window.ReadingNookFirebase.updateBookCover(currentUser.id, bookId, cleanUrl);
+            await window.ReadingNookFirebase.updateBookCover(currentUser.id, bookId, cleanUrl, book);
             showToast(`Updated cover for "${book.title}".`);
             return true;
         } catch (err) {
@@ -1915,7 +1915,7 @@ function requestDeleteBook(id) {
         async () => {
             if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
                 try {
-                    await window.ReadingNookFirebase.removeBook(currentUser.id, id);
+                    await window.ReadingNookFirebase.removeBook(currentUser.id, id, book);
                     showToast(`Removed "${book.title}".`);
                 } catch (err) {
                     showToast(formatSyncError(err));
@@ -2044,7 +2044,7 @@ async function confirmRating() {
             await window.ReadingNookFirebase.updateBookRating(currentUser.id, bookId, ratingVal, note, {
                 finishedDate,
                 rereadCount
-            });
+            }, book);
         } catch (err) {
             showToast(formatSyncError(err));
             return;
@@ -3780,7 +3780,7 @@ function loadInitialAuthHydratingHint() {
 }
 
 function loadFirebaseViaBrowserModule() {
-    return import('./firebase-browser.js?v=20261208c')
+    return import('./firebase-browser.js?v=20261208e')
         .then(mod => mod.ready)
         .then(api => {
             if (api && typeof api.signInWithGoogle === 'function') {
@@ -4510,7 +4510,7 @@ function handleCoverError(imgEl) {
     imgEl.replaceWith(div);
 }
 
-function buildBookActionsHtml(book) {
+function buildBookShelfActionsHtml(book) {
     const buttons = [];
     const format = getBookFormat(book);
 
@@ -4519,8 +4519,8 @@ function buildBookActionsHtml(book) {
     } else if (book.status === 'reading') {
         buttons.push(`<button type="button" class="card-btn card-btn-primary" onclick="openReadingMode(${book.id})" title="Enter Serene Reading Mode">Read</button>`);
         buttons.push(`<button type="button" class="card-btn" onclick="moveStatus(${book.id}, 'read')">Finish &amp; Rate</button>`);
-        buttons.push(`<button type="button" class="card-btn" onclick="moveStatus(${book.id}, 'dnf')">Graveyard</button>`);
         buttons.push(`<button type="button" class="card-btn" onclick="moveStatus(${book.id}, 'tbr')">Back to TBR</button>`);
+        buttons.push(`<button type="button" class="card-btn" onclick="moveStatus(${book.id}, 'dnf')">Graveyard</button>`);
     } else if (book.status === 'read') {
         buttons.push(`<button type="button" class="card-btn" onclick="openRatingModal(${book.id})">Edit Rating</button>`);
         buttons.push(`<button type="button" class="card-btn" onclick="moveStatus(${book.id}, 'reading')">Re-read</button>`);
@@ -4534,13 +4534,12 @@ function buildBookActionsHtml(book) {
         buttons.push(`<button type="button" class="card-btn card-btn-hiatus ${isHiatus ? 'is-hiatus' : ''}" onclick="toggleBookHiatus(${book.id})" title="${isHiatus ? 'Resume ongoing schedule' : 'Mark this title as on hiatus'}">${isHiatus ? 'Resume' : 'Hiatus'}</button>`);
     }
 
-    buttons.push(`
-        <button type="button" class="card-btn card-btn-icon" onclick="openEditModal(${book.id})" aria-label="Edit details for ${escapeHtml(book.title)}" title="Edit format, series &amp; genres">
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path d="M13.8 4.2a1.7 1.7 0 0 1 2.4 2.4L7.7 15.1 4.2 16l.9-3.5 8.7-8.3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-        </button>
-    `);
+    return buttons.join('');
+}
+
+function buildBookUtilityActionsHtml(book) {
+    const buttons = [];
+    const format = getBookFormat(book);
 
     if (format === 'novel') {
         const safeShopUrl = sanitizeSafeUrl(book.shopUrl) || getDefaultBookLink(book.title || '', book.author || '', format);
@@ -4552,6 +4551,14 @@ function buildBookActionsHtml(book) {
             </a>
         `);
     }
+
+    buttons.push(`
+        <button type="button" class="card-btn card-btn-icon" onclick="openEditModal(${book.id})" aria-label="Edit details for ${escapeHtml(book.title)}" title="Edit author, genres, dates &amp; link">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M13.8 4.2a1.7 1.7 0 0 1 2.4 2.4L7.7 15.1 4.2 16l.9-3.5 8.7-8.3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </button>
+    `);
 
     buttons.push(`
         <button type="button" class="card-btn card-btn-icon card-btn-remove" onclick="requestDeleteBook(${book.id})" aria-label="Remove ${escapeHtml(book.title)}" title="Remove title">
@@ -4637,24 +4644,7 @@ function renderBookCard(book) {
     const formatMeta = getFormatMeta(format);
     const formatDisplay = format === 'novel' && book.isSeries ? 'Novel Series' : formatMeta.label;
     const allGenres = Array.isArray(book.genres) && book.genres.length ? book.genres : ['Fantasy'];
-    const primaryGenre = allGenres[0];
-    const mainColor = getGenreColor(primaryGenre);
-    const isGenresExpanded = expandedGenreBookIds.has(book.id);
-    const visibleGenres = isGenresExpanded ? allGenres : allGenres.slice(0, 2);
-    const hiddenGenreCount = allGenres.length - visibleGenres.length;
-    const genreNamesText = visibleGenres.map(g => escapeHtml(g)).join('<span class="meta-sep" aria-hidden="true">·</span>');
-    const genreToggleHtml = hiddenGenreCount > 0
-        ? `<button type="button" class="genre-more-btn" onclick="toggleBookCardGenres(${book.id})">+${hiddenGenreCount} more</button>`
-        : (isGenresExpanded && allGenres.length > 2
-            ? `<button type="button" class="genre-more-btn" onclick="toggleBookCardGenres(${book.id})">Show less</button>`
-            : '');
-    const genresLineHtml = `
-        <div class="book-genres-line">
-            <span class="genre-inline-swatch" style="background: ${mainColor}" aria-hidden="true"></span>
-            <span class="book-genres-text">${genreNamesText}</span>
-            ${genreToggleHtml}
-        </div>
-    `;
+    const mainColor = getGenreColor(allGenres[0]);
 
     const updateDays = format !== 'novel' && book.releaseStatus === 'ongoing'
         ? normalizeUpdateDays(book.updateDays)
@@ -4678,31 +4668,8 @@ function renderBookCard(book) {
         : '';
 
     const progressHtml = buildBookProgressHtml(book);
-
-    const extraParts = [];
-    const startedLabel = formatIsoDateShort(book.startedDate);
-    const finishedLabel = formatIsoDateShort(book.finishedDate);
-    const durationLabel = computeReadingDurationLabel(book.startedDate, book.finishedDate);
-    if (book.status === 'read' && finishedLabel) {
-        extraParts.push(`Finished ${finishedLabel}`);
-    } else if (startedLabel) {
-        extraParts.push(`Started ${startedLabel}`);
-    }
-    if (durationLabel && book.status === 'read') {
-        extraParts.push(durationLabel);
-    }
-    if (Number(book.rereadCount) > 0) {
-        extraParts.push(`Re-read ×${Math.floor(Number(book.rereadCount))}`);
-    }
-    const extraDatesHtml = extraParts.length
-        ? `<div class="book-extra-meta">
-            ${extraParts.map(p => `<span>${escapeHtml(p)}</span>`).join('<span class="meta-sep" aria-hidden="true">·</span>')}
-        </div>`
-        : '';
-
-    const tropesHtml = Array.isArray(book.tropes) && book.tropes.length
-        ? `<div class="book-extra-meta"><span class="book-tropes-label">Tropes:</span><span>${book.tropes.map(escapeHtml).join(' · ')}</span></div>`
-        : '';
+    const shelfActionsHtml = buildBookShelfActionsHtml(book);
+    const utilityActionsHtml = buildBookUtilityActionsHtml(book);
 
     const hiatusNoteHtml = format !== 'novel' && book.releaseStatus === 'hiatus' && book.hiatusNote
         ? `<p class="book-hiatus-note">Hiatus: ${escapeHtml(book.hiatusNote)}</p>`
@@ -4715,24 +4682,28 @@ function renderBookCard(book) {
     return `
         <article class="book-card">
             ${buildBookCoverHtml(book, mainColor)}
-            <div class="book-info">
-                <h3 class="book-title">${escapeHtml(book.title)}</h3>
-                <div class="book-meta">
-                    <span class="book-format-label">${escapeHtml(formatDisplay)}</span>
-                    <span class="meta-sep" aria-hidden="true">·</span>
-                    <span class="book-author">${escapeHtml(book.author || 'Unknown Author')}</span>
-                    ${releaseHtml}
-                    ${ratingHtml}
+            <div class="book-card-body">
+                <div class="book-card-head">
+                    <div class="book-info">
+                        <h3 class="book-title" title="${escapeHtml(book.title)}">${escapeHtml(book.title)}</h3>
+                        <div class="book-meta">
+                            <span class="book-format-label">${escapeHtml(formatDisplay)}</span>
+                            ${releaseHtml}
+                            ${ratingHtml}
+                        </div>
+                    </div>
+                    <div class="book-utility-actions">
+                        ${utilityActionsHtml}
+                    </div>
                 </div>
-                ${genresLineHtml}
-                ${progressHtml}
-                ${extraDatesHtml}
-                ${tropesHtml}
                 ${hiatusNoteHtml}
                 ${noteHtml}
-            </div>
-            <div class="book-actions">
-                ${buildBookActionsHtml(book)}
+                <div class="book-card-footer ${progressHtml ? '' : 'is-actions-only'}">
+                    ${progressHtml}
+                    <div class="book-actions">
+                        ${shelfActionsHtml}
+                    </div>
+                </div>
             </div>
         </article>
     `;
@@ -6915,7 +6886,7 @@ async function toggleBookHiatus(bookId) {
 
     if (authProvider === 'google' && currentUser && window.ReadingNookFirebase) {
         try {
-            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, bookId, updates);
+            await window.ReadingNookFirebase.updateBookDetails(currentUser.id, bookId, updates, book);
         } catch (err) {
             showToast(formatSyncError(err));
             return;

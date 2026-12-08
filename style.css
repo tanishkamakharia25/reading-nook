@@ -1418,12 +1418,13 @@ body.dark-mode .empty-library-banner {
     text-align: center;
 }
 
-/* Book Card — Single Elevation, Hairline Border, Zero Pill Sandwiches */
+/* Book Card — Compact Two-Row Grid, Zero Horizontal Squeeze */
 .book-card {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    padding: 16px 18px;
+    display: grid;
+    grid-template-columns: 50px minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+    padding: 14px 16px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
@@ -1436,11 +1437,46 @@ body.dark-mode .empty-library-banner {
     background: var(--surface-hover);
 }
 
+.book-card-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.book-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+}
+
+.book-utility-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.book-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.book-card-footer.is-actions-only {
+    justify-content: flex-start;
+}
+
 /* Book Cover + Paperback Monogram Fallback */
 .cover-frame {
     position: relative;
-    width: 52px;
-    height: 76px;
+    width: 50px;
+    height: 72px;
     border-radius: 6px;
     overflow: hidden;
     flex-shrink: 0;
@@ -1575,8 +1611,9 @@ body.dark-mode .book-release-state.is-hiatus {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-top: 6px;
+    margin-top: 0;
     flex-wrap: wrap;
+    min-width: 0;
 }
 
 .book-chapter-cluster {
@@ -1825,8 +1862,13 @@ body.dark-mode .book-set-link-btn {
 .book-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
-    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.book-card-footer.is-actions-only .book-actions {
+    margin-left: 0;
 }
 
 .card-btn {
@@ -1834,13 +1876,13 @@ body.dark-mode .book-set-link-btn {
     align-items: center;
     justify-content: center;
     gap: 5px;
-    min-height: 34px;
-    padding: 6px 12px;
+    min-height: 30px;
+    padding: 4px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--canvas);
     color: var(--ink-secondary);
-    font-size: 0.78rem;
+    font-size: 0.77rem;
     font-weight: 600;
     text-decoration: none;
     white-space: nowrap;
@@ -2421,11 +2463,16 @@ body.dark-mode .book-set-link-btn {
     }
 
     .book-card {
-        flex-wrap: wrap;
+        grid-template-columns: 46px minmax(0, 1fr);
         gap: 12px;
-        padding: 14px;
+        padding: 13px;
         max-width: 100%;
         overflow: hidden;
+    }
+
+    .cover-frame {
+        width: 46px;
+        height: 66px;
     }
 
     .book-title {
@@ -2442,24 +2489,34 @@ body.dark-mode .book-set-link-btn {
         -webkit-box-orient: vertical;
     }
 
+    .book-card-footer {
+        gap: 8px;
+    }
+
     .book-actions {
         width: 100%;
         max-width: 100%;
+        margin-left: 0;
         flex-wrap: wrap;
         justify-content: flex-start;
         gap: 6px;
-        padding-top: 10px;
+        padding-top: 8px;
         border-top: 1px solid var(--border);
     }
 
+    .book-card-footer.is-actions-only .book-actions {
+        padding-top: 0;
+        border-top: none;
+    }
+
     .card-btn {
-        min-height: 36px;
-        padding: 6px 10px;
-        font-size: 0.77rem;
+        min-height: 34px;
+        padding: 5px 10px;
+        font-size: 0.76rem;
     }
 
     .card-btn-icon {
-        padding: 6px 8px;
+        padding: 5px 7px;
     }
 
     .empty-library-banner {
@@ -7068,14 +7125,8 @@ body.theme-candlelight .bookshelf-plank {
     }
 
     .book-card {
-        padding: 13px 12px;
+        padding: 12px;
         gap: 10px;
-    }
-
-    .book-cover,
-    .book-cover-placeholder {
-        width: 50px;
-        height: 74px;
     }
 }
 

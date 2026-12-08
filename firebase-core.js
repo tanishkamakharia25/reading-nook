@@ -611,7 +611,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
-  function handleFirestoreError(error, operationType, path) {
+  function handleFirestoreError(error, operationType, path, debugContext = null) {
     const errInfo = {
       error: error instanceof Error ? error.message : String(error),
       authInfo: {
@@ -627,6 +627,7 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       },
       operationType,
       path,
+      ...(debugContext ? { debugContext } : {}),
     };
     console.error('Firestore Error: ', JSON.stringify(errInfo));
     throw new Error(JSON.stringify(errInfo));
@@ -791,6 +792,14 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       || code === 'firestore/not-found'
       || message.includes('no document to update')
       || message.includes('not_found');
+  }
+
+  function isPermissionDeniedFirestoreError(error) {
+    const code = String(error?.code || '').toLowerCase();
+    const message = String(error?.message || '').toLowerCase();
+    return code === 'permission-denied'
+      || code === 'firestore/permission-denied'
+      || message.includes('missing or insufficient permissions');
   }
 
   const profileEnsureInFlight = new Map();
@@ -1063,10 +1072,179 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     }
   }
 
-  async function updateBookStatus(uid, bookId, newStatus, extra = {}, fallbackBook = null) {
-    const status = ALLOWED_STATUSES.has(newStatus) ? newStatus : 'tbr';
+  function auditAndRepairBookData(existingData, desiredPayload, uid) {
+    const merged = { ...existingData, ...desiredPayload };
+    const repairs = {};
+    const failedChecks = [];
+
+    if (!Number.isInteger(merged.id) || merged.id < 1) failedChecks.push('id');
+    if (typeof merged.ownerId !== 'string' || merged.ownerId !== uid) failedChecks.push('ownerId');
+    if (typeof merged.title !== 'string' || merged.title.length < 1 || merged.title.length > 180) failedChecks.push('title');
+    if (typeof merged.author !== 'string' || merged.author.length < 1 || merged.author.length > 120) failedChecks.push('author');
+    if (!merged.createdAt) failedChecks.push('createdAt');
+
+    const title = String(merged.title || 'Untitled').trim().slice(0, 180) || 'Untitled';
+    const author = String(merged.author || 'Unknown Author').trim().slice(0, 120) || 'Unknown Author';
+    const safeFormat = ALLOWED_FORMATS.has(merged.format) ? merged.format : 'novel';
+
+    if ('format' in merged && !ALLOWED_FORMATS.has(merged.format)) {
+      failedChecks.push('format');
+      repairs.format = safeFormat;
+    }
+    if ('isSeries' in merged && typeof merged.isSeries !== 'boolean') {
+      failedChecks.push('isSeries');
+      repairs.isSeries = Boolean(merged.isSeries);
+    }
+    if ('releaseStatus' in merged && !ALLOWED_RELEASE_STATUSES.has(merged.releaseStatus)) {
+      failedChecks.push('releaseStatus');
+      repairs.releaseStatus = safeFormat === 'novel' ? 'completed' : 'ongoing';
+    }
+    if ('hiatusNote' in merged && (typeof merged.hiatusNote !== 'string' || merged.hiatusNote.length > 140)) {
+      failedChecks.push('hiatusNote');
+      repairs.hiatusNote = String(merged.hiatusNote || '').trim().slice(0, 140);
+    }
+    if ('updateDays' in merged) {
+      const validDays = Array.isArray(merged.updateDays)
+        && merged.updateDays.length <= 7
+        && merged.updateDays.every(d => typeof d === 'string' && ALLOWED_UPDATE_DAYS.has(d));
+      if (!validDays) {
+        failedChecks.push('updateDays');
+        repairs.updateDays = normalizeUpdateDays(merged.updateDays);
+      }
+    }
+    if ('progressCurrent' in merged && (!Number.isInteger(merged.progressCurrent) || merged.progressCurrent < 0 || merged.progressCurrent > 99999)) {
+      failedChecks.push('progressCurrent');
+      repairs.progressCurrent = normalizeProgressInt(merged.progressCurrent);
+    }
+    if ('progressTotal' in merged && (!Number.isInteger(merged.progressTotal) || merged.progressTotal < 0 || merged.progressTotal > 99999)) {
+      failedChecks.push('progressTotal');
+      repairs.progressTotal = normalizeProgressInt(merged.progressTotal);
+    }
+    const validCover = typeof merged.cover === 'string'
+      && merged.cover.length <= 1000
+      && (merged.cover === '' || (merged.cover.length >= 9 && merged.cover.startsWith('https://')));
+    if (!validCover) {
+      failedChecks.push('cover');
+      repairs.cover = sanitizeHttpsOrEmpty(merged.cover, 1000);
+    }
+    const validShopUrl = typeof merged.shopUrl === 'string'
+      && merged.shopUrl.length >= 9
+      && merged.shopUrl.length <= 500
+      && merged.shopUrl.startsWith('https://');
+    if (!validShopUrl) {
+      failedChecks.push('shopUrl');
+      const fallbackUrl = (safeFormat === 'manhwa' || safeFormat === 'manhua' || safeFormat === 'manga')
+        ? `https://anilist.co/search/manga?search=${encodeURIComponent(title)}`
+        : `https://www.amazon.in/s?k=${encodeURIComponent(`${title} ${author}`)}`;
+      repairs.shopUrl = sanitizeHttpsOrEmpty(merged.shopUrl, 500) || fallbackUrl.slice(0, 500);
+    }
+    const validGenres = Array.isArray(merged.genres)
+      && merged.genres.length >= 1
+      && merged.genres.length <= 6
+      && typeof merged.genres[0] === 'string'
+      && merged.genres[0].length >= 1
+      && merged.genres[0].length <= 32
+      && GENRE_LABEL_RE.test(merged.genres[0])
+      && merged.genres.every(g => typeof g === 'string' && g.length >= 1 && g.length <= 32);
+    if (!validGenres) {
+      failedChecks.push('genres');
+      const fixedGenres = normalizeGenresList(merged.genres, 6);
+      repairs.genres = fixedGenres.length ? fixedGenres : ['Fantasy'];
+    }
+    if ('tropes' in merged) {
+      const validTropes = Array.isArray(merged.tropes)
+        && merged.tropes.length <= 6
+        && merged.tropes.every(t => typeof t === 'string' && ALLOWED_TROPES.has(t));
+      if (!validTropes) {
+        failedChecks.push('tropes');
+        repairs.tropes = normalizeTropes(merged.tropes);
+      }
+    }
+    if (typeof merged.status !== 'string' || !ALLOWED_STATUSES.has(merged.status)) {
+      failedChecks.push('status');
+      repairs.status = 'tbr';
+    }
+    const validRating = typeof merged.rating === 'number'
+      && Number.isFinite(merged.rating)
+      && merged.rating >= 0
+      && merged.rating <= 5
+      && Math.round(merged.rating * 2) === merged.rating * 2;
+    if (!validRating) {
+      failedChecks.push('rating');
+      repairs.rating = normalizeHalfStarRating(merged.rating);
+    }
+    if (typeof merged.note !== 'string' || merged.note.length > 140) {
+      failedChecks.push('note');
+      repairs.note = String(merged.note || '').trim().slice(0, 140);
+    }
+    if ('startedDate' in merged && (typeof merged.startedDate !== 'string' || (merged.startedDate !== '' && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(merged.startedDate)))) {
+      failedChecks.push('startedDate');
+      repairs.startedDate = normalizeDateString(merged.startedDate);
+    }
+    if ('finishedDate' in merged && (typeof merged.finishedDate !== 'string' || (merged.finishedDate !== '' && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(merged.finishedDate)))) {
+      failedChecks.push('finishedDate');
+      repairs.finishedDate = normalizeDateString(merged.finishedDate);
+    }
+    if ('rereadCount' in merged && (!Number.isInteger(merged.rereadCount) || merged.rereadCount < 0 || merged.rereadCount > 99)) {
+      failedChecks.push('rereadCount');
+      repairs.rereadCount = normalizeRereadCount(merged.rereadCount);
+    }
+    if ('isPublic' in merged && typeof merged.isPublic !== 'boolean') {
+      failedChecks.push('isPublic');
+      repairs.isPublic = Boolean(merged.isPublic);
+    }
+
+    return { repairs, failedChecks };
+  }
+
+  async function commitBookUpdate(uid, bookId, payload, methodName, fallbackBook = null, fallbackPatch = {}) {
     const docId = resolveBookDocId(bookId, fallbackBook);
     const bookPath = `users/${uid}/books/${docId}`;
+    const docRef = doc(db, 'users', uid, 'books', docId);
+    try {
+      await updateDoc(docRef, payload);
+      return;
+    } catch (error) {
+      let docExists = null;
+      let failedChecks = null;
+
+      if (isNotFoundFirestoreError(error) || isPermissionDeniedFirestoreError(error)) {
+        try {
+          const snap = await getDoc(docRef);
+          docExists = snap.exists();
+          if (!docExists && fallbackBook && typeof fallbackBook === 'object') {
+            await createBook(uid, { ...fallbackBook, ...fallbackPatch });
+            return;
+          }
+          if (docExists) {
+            const existingData = snap.data() || {};
+            const audit = auditAndRepairBookData(existingData, payload, uid);
+            failedChecks = audit.failedChecks;
+            if (Object.keys(audit.repairs).length > 0) {
+              await updateDoc(docRef, {
+                ...audit.repairs,
+                ...payload,
+                updatedAt: serverTimestamp(),
+              });
+              return;
+            }
+          }
+        } catch {
+          // Proceed to surface structured error
+        }
+      }
+
+      handleFirestoreError(error, OperationType.UPDATE, bookPath, {
+        method: methodName,
+        payloadKeys: Object.keys(payload),
+        docExists,
+        failedChecks,
+      });
+    }
+  }
+
+  async function updateBookStatus(uid, bookId, newStatus, extra = {}, fallbackBook = null) {
+    const status = ALLOWED_STATUSES.has(newStatus) ? newStatus : 'tbr';
     const payload = {
       status,
       updatedAt: serverTimestamp(),
@@ -1075,22 +1253,12 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     if (extra.finishedDate !== undefined) payload.finishedDate = normalizeDateString(extra.finishedDate);
     if (extra.rereadCount !== undefined) payload.rereadCount = normalizeRereadCount(extra.rereadCount);
     if (extra.isPublic !== undefined) payload.isPublic = Boolean(extra.isPublic);
-    try {
-      await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
-    } catch (error) {
-      if (isNotFoundFirestoreError(error) && fallbackBook && typeof fallbackBook === 'object') {
-        await createBook(uid, { ...fallbackBook, status, ...extra });
-        return;
-      }
-      handleFirestoreError(error, OperationType.UPDATE, bookPath);
-    }
+    await commitBookUpdate(uid, bookId, payload, 'updateBookStatus', fallbackBook, { status, ...extra });
   }
 
-  async function updateBookRating(uid, bookId, rating, note, extra = {}) {
+  async function updateBookRating(uid, bookId, rating, note, extra = {}, fallbackBook = null) {
     const ratingVal = normalizeHalfStarRating(rating) || 5;
     const cleanNote = String(note || '').trim().slice(0, 140);
-    const docId = getBookDocId(bookId);
-    const bookPath = `users/${uid}/books/${docId}`;
     const payload = {
       status: 'read',
       rating: ratingVal,
@@ -1100,32 +1268,29 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
     if (extra.finishedDate !== undefined) payload.finishedDate = normalizeDateString(extra.finishedDate);
     if (extra.rereadCount !== undefined) payload.rereadCount = normalizeRereadCount(extra.rereadCount);
     if (extra.isPublic !== undefined) payload.isPublic = Boolean(extra.isPublic);
-    try {
-      await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, bookPath);
-    }
+    await commitBookUpdate(uid, bookId, payload, 'updateBookRating', fallbackBook, {
+      status: 'read',
+      rating: ratingVal,
+      note: cleanNote,
+      ...extra,
+    });
   }
 
-  async function updateBookCover(uid, bookId, coverUrl) {
+  async function updateBookCover(uid, bookId, coverUrl, fallbackBook = null) {
     const cleanCover = sanitizeHttpsOrEmpty(coverUrl, 1000);
     if (!cleanCover) return '';
-    const docId = getBookDocId(bookId);
-    const bookPath = `users/${uid}/books/${docId}`;
-    try {
-      await updateDoc(doc(db, 'users', uid, 'books', docId), {
-        cover: cleanCover,
-        updatedAt: serverTimestamp(),
-      });
-      return cleanCover;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, bookPath);
-    }
+    await commitBookUpdate(
+      uid,
+      bookId,
+      { cover: cleanCover, updatedAt: serverTimestamp() },
+      'updateBookCover',
+      fallbackBook,
+      { cover: cleanCover }
+    );
+    return cleanCover;
   }
 
   async function updateBookDetails(uid, bookId, updates, fallbackBook = null) {
-    const docId = resolveBookDocId(bookId, fallbackBook);
-    const bookPath = `users/${uid}/books/${docId}`;
     const payload = { updatedAt: serverTimestamp() };
 
     if (updates.status !== undefined && ALLOWED_STATUSES.has(updates.status)) {
@@ -1186,19 +1351,11 @@ export function createFirebaseClient({ firebaseApp, firebaseAuth, firebaseFirest
       payload.note = String(updates.note || '').trim().slice(0, 140);
     }
 
-    try {
-      await updateDoc(doc(db, 'users', uid, 'books', docId), payload);
-    } catch (error) {
-      if (isNotFoundFirestoreError(error) && fallbackBook && typeof fallbackBook === 'object') {
-        await createBook(uid, { ...fallbackBook, ...updates });
-        return;
-      }
-      handleFirestoreError(error, OperationType.UPDATE, bookPath);
-    }
+    await commitBookUpdate(uid, bookId, payload, 'updateBookDetails', fallbackBook, updates);
   }
 
-  async function removeBook(uid, bookId) {
-    const docId = getBookDocId(bookId);
+  async function removeBook(uid, bookId, fallbackBook = null) {
+    const docId = resolveBookDocId(bookId, fallbackBook);
     const bookPath = `users/${uid}/books/${docId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'books', docId));

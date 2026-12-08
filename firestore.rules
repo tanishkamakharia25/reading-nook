@@ -36,7 +36,9 @@ service cloud.firestore {
     }
 
     function isValidHttpsOrEmpty(val, maxLen) {
-      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.+'));
+      return val is string
+        && val.size() <= maxLen
+        && (val == '' || (val.size() >= 9 && val[0:8] == 'https://'));
     }
 
     function isValidDateOrEmpty(val) {
@@ -98,10 +100,14 @@ service cloud.firestore {
         && val in [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
     }
 
-    function isValidGenreLabel(val) {
+    function isValidGenreString(val) {
       return val is string
         && val.size() >= 1
-        && val.size() <= 32
+        && val.size() <= 32;
+    }
+
+    function isValidGenreLabel(val) {
+      return isValidGenreString(val)
         && val.matches('^[a-zA-Z0-9][a-zA-Z0-9 &/\\-\'()]*$');
     }
 
@@ -110,11 +116,11 @@ service cloud.firestore {
         && listVal.size() >= 1
         && listVal.size() <= 6
         && isValidGenreLabel(listVal[0])
-        && (listVal.size() < 2 || isValidGenreLabel(listVal[1]))
-        && (listVal.size() < 3 || isValidGenreLabel(listVal[2]))
-        && (listVal.size() < 4 || isValidGenreLabel(listVal[3]))
-        && (listVal.size() < 5 || isValidGenreLabel(listVal[4]))
-        && (listVal.size() < 6 || isValidGenreLabel(listVal[5]));
+        && (listVal.size() < 2 || isValidGenreString(listVal[1]))
+        && (listVal.size() < 3 || isValidGenreString(listVal[2]))
+        && (listVal.size() < 4 || isValidGenreString(listVal[3]))
+        && (listVal.size() < 5 || isValidGenreString(listVal[4]))
+        && (listVal.size() < 6 || isValidGenreString(listVal[5]));
     }
 
     function isValidCustomGenresList(listVal) {
@@ -148,7 +154,8 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'avatarId', 'yearlyGoal', 'customGenres', 'createdAt', 'updatedAt'])
         && data.uid is string
-        && isValidId(data.uid)
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
         && data.uid == userId
         && data.uid == request.auth.uid
         && data.displayName is string
@@ -180,7 +187,8 @@ service cloud.firestore {
         && data.id is int
         && data.id >= 1
         && data.ownerId is string
-        && isValidId(data.ownerId)
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && data.title is string
@@ -200,7 +208,7 @@ service cloud.firestore {
         && data.shopUrl is string
         && data.shopUrl.size() >= 9
         && data.shopUrl.size() <= 500
-        && data.shopUrl.matches('^https://.+')
+        && data.shopUrl[0:8] == 'https://'
         && isValidGenresList(data.genres)
         && (!('tropes' in data) || isValidTropesList(data.tropes))
         && data.status is string
@@ -225,39 +233,17 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
     }
 
-    function isBookImmutablePreserved() {
+    function isBookUpdateAction() {
       return incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
+        && incoming().title == existing().title
+        && incoming().author == existing().author
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
-    }
-
-    function isShelfMoveAction() {
-      return isBookImmutablePreserved()
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'startedDate', 'finishedDate', 'rereadCount', 'isPublic', 'updatedAt'
-        ]);
-    }
-
-    function isRateAndReviewAction() {
-      return isBookImmutablePreserved()
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'rating', 'note', 'finishedDate', 'rereadCount', 'isPublic', 'updatedAt'
-        ]);
-    }
-
-    function isCoverUpdateAction() {
-      return isBookImmutablePreserved()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['cover', 'updatedAt']);
-    }
-
-    function isBookProgressOrDetailsAction() {
-      return isBookImmutablePreserved()
+        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'format', 'isSeries', 'releaseStatus', 'hiatusNote', 'updateDays',
-          'progressCurrent', 'progressTotal', 'genres', 'tropes',
-          'shopUrl', 'startedDate', 'finishedDate', 'rereadCount',
-          'isPublic', 'rating', 'note', 'updatedAt'
+          'progressCurrent', 'progressTotal', 'cover', 'shopUrl', 'genres', 'tropes',
+          'rating', 'note', 'startedDate', 'finishedDate', 'rereadCount', 'isPublic', 'updatedAt'
         ]);
     }
 
@@ -274,14 +260,15 @@ service cloud.firestore {
         && data.id is string
         && data.id.size() >= 1
         && data.id.size() <= 64
-        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.id == entryId
         && data.ownerId is string
-        && isValidId(data.ownerId)
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && data.bookId is string
-        && isValidId(data.bookId)
+        && data.bookId.size() >= 1
+        && data.bookId.size() <= 128
         && data.bookId == bookId
         && data.heading is string
         && data.heading.size() <= 120
@@ -318,14 +305,15 @@ service cloud.firestore {
         && data.id is string
         && data.id.size() >= 1
         && data.id.size() <= 64
-        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.id == loreId
         && data.ownerId is string
-        && isValidId(data.ownerId)
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && data.bookId is string
-        && isValidId(data.bookId)
+        && data.bookId.size() >= 1
+        && data.bookId.size() <= 128
         && data.bookId == bookId
         && data.name is string
         && data.name.size() >= 1
@@ -363,14 +351,15 @@ service cloud.firestore {
         && data.id is string
         && data.id.size() >= 1
         && data.id.size() <= 64
-        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.id == milestoneId
         && data.ownerId is string
-        && isValidId(data.ownerId)
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && data.bookId is string
-        && isValidId(data.bookId)
+        && data.bookId.size() >= 1
+        && data.bookId.size() <= 128
         && data.bookId == bookId
         && data.title is string
         && data.title.size() >= 1
@@ -408,10 +397,10 @@ service cloud.firestore {
         && data.id is string
         && data.id.size() >= 1
         && data.id.size() <= 64
-        && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.id == quoteId
         && data.ownerId is string
-        && isValidId(data.ownerId)
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && data.bookId is int
@@ -453,10 +442,12 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'date', 'ownerId', 'chapters', 'journalEntries', 'booksFinished', 'sessions', 'createdAt', 'updatedAt'
         ])
-        && isValidDateKey(data.date)
+        && data.date is string
+        && data.date.size() == 10
         && data.date == dateKey
         && data.ownerId is string
-        && isValidId(data.ownerId)
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && data.chapters is int
@@ -529,13 +520,9 @@ service cloud.firestore {
         allow update: if isVerifiedOwner(userId)
           && isValidId(userId)
           && isValidId(bookId)
+          && resource != null
           && isValidBook(incoming(), userId)
-          && (
-            isShelfMoveAction()
-            || isRateAndReviewAction()
-            || isCoverUpdateAction()
-            || isBookProgressOrDetailsAction()
-          );
+          && isBookUpdateAction();
 
         allow delete: if isValidId(userId)
           && isValidId(bookId)
