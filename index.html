@@ -11,9 +11,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./style.css?v=20261203a">
-    <link rel="modulepreload" href="./firebase-browser.js?v=20261203a">
-    <link rel="modulepreload" href="./firebase-core.js?v=20261203a">
+    <link rel="stylesheet" href="./style.css?v=20261208a">
+    <link rel="modulepreload" href="./firebase-browser.js?v=20261208a">
+    <link rel="modulepreload" href="./firebase-core.js?v=20261208a">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 </head>
 <body>
@@ -1338,6 +1338,73 @@
         </div>
     </div>
 
+    <!-- Share Favorites & Shelf PDF Backup Modal -->
+    <div id="share-overlay" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="share-modal-title" onclick="handleOverlayClick(event, 'share')">
+        <div class="modal-card modal-share">
+            <div class="modal-header">
+                <h3 id="share-modal-title" class="modal-title">share &amp; back up.</h3>
+                <button type="button" class="modal-close" onclick="closeShareModal()" aria-label="Close">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="modal-subtitle">Export a clean PDF archive of your shelf for safekeeping, or download a shareable card of your favorite finished reads.</p>
+
+            <!-- Archival PDF Shelf Summary -->
+            <div class="share-section">
+                <div class="share-section-head">
+                    <h4 class="share-section-title">PDF Shelf Backup</h4>
+                    <span id="share-pdf-meta" class="share-section-meta">0 titles ready</span>
+                </div>
+                <p class="share-section-desc">Generates a clean, printable multi-page PDF with your titles, authors, formats, chapter progress, ratings, dates, and genres so your library stays safe offline.</p>
+
+                <div class="field-group">
+                    <span class="field-label">Export scope</span>
+                    <div class="segmented-tabs share-scope-tabs" role="radiogroup" aria-label="PDF export scope">
+                        <button type="button" role="radio" class="tab-btn active" id="share-scope-all" data-share-scope="all" aria-checked="true" onclick="setSharePdfScope('all')">Complete Library</button>
+                        <button type="button" role="radio" class="tab-btn" id="share-scope-favorites" data-share-scope="favorites" aria-checked="false" onclick="setSharePdfScope('favorites')">Favorites Only</button>
+                    </div>
+                </div>
+
+                <div class="share-options-list">
+                    <label class="series-checkbox-label share-check-option">
+                        <input type="checkbox" id="share-pdf-notes" checked onchange="renderShareModalSummary()">
+                        <span>Include personal reviews &amp; hiatus notes</span>
+                    </label>
+                    <label class="series-checkbox-label share-check-option">
+                        <input type="checkbox" id="share-pdf-quotes" checked onchange="renderShareModalSummary()">
+                        <span>Include saved quotes vault</span>
+                    </label>
+                </div>
+
+                <div class="share-section-actions">
+                    <button type="button" id="share-pdf-btn" class="btn-primary" onclick="exportShelfPdfBackup()">
+                        <svg class="btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                            <path d="M10 3.5V12.5M10 12.5L6.5 9M10 12.5L13.5 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M4 14.5V15.5C4 16.05 4.45 16.5 5 16.5H15C15.55 16.5 16 16.05 16 15.5V14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                        </svg>
+                        <span>Download PDF Summary</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="share-divider" aria-hidden="true"></div>
+
+            <!-- Shareable Pastel Favorites PNG -->
+            <div class="share-section">
+                <div class="share-section-head">
+                    <h4 class="share-section-title">Favorites Image Card</h4>
+                    <span id="share-png-meta" class="share-section-meta">Top finished reads</span>
+                </div>
+                <p id="share-png-desc" class="share-section-desc">Saves a vertical pastel PNG card featuring your top 6 finished and rated titles.</p>
+                <div class="share-section-actions">
+                    <button type="button" id="share-png-btn" class="btn-secondary" onclick="downloadFavoritesCardPng()">Download Favorites PNG</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Full-Screen Zero-Scroll Serene Reading Sanctuary -->
     <div id="reading-mode-overlay" class="reading-mode-overlay" data-rm-theme="paper" role="dialog" aria-modal="true" aria-label="Reading Mode">
         <div class="rm-ambient-glow" aria-hidden="true"></div>
@@ -1625,8 +1692,9 @@
     <!-- Subtle Toast Feedback -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="./public/firebase-client.js?v=20261203a"></script>
-    <script src="./public/format-chart.js?v=20261203a"></script>
-    <script src="./app.js?v=20261203a"></script>
+    <script src="./public/firebase-client.js?v=20261208a"></script>
+    <script src="./public/format-chart.js?v=20261208a"></script>
+    <script src="./public/shelf-pdf.js?v=20261208a"></script>
+    <script src="./app.js?v=20261208a"></script>
 </body>
 </html>

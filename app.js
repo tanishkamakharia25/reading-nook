@@ -3343,6 +3343,7 @@ function handleOverlayClick(event, type) {
     if (type === 'progress') closeProgressPrompt();
     if (type === 'quotes') closeQuoteVault();
     if (type === 'wrapped') closeWrappedModal();
+    if (type === 'share') closeShareModal();
 }
 
 document.addEventListener('keydown', event => {
@@ -3351,7 +3352,7 @@ document.addEventListener('keydown', event => {
 
     if (event.key === 'Escape') {
         closeThemeMenu();
-        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay', 'wrapped-overlay'];
+        const modalIds = ['modal-overlay', 'confirm-overlay', 'auth-overlay', 'profile-overlay', 'goal-overlay', 'edit-overlay', 'journal-overlay', 'tbr-jar-overlay', 'cover-picker-overlay', 'progress-prompt-overlay', 'quotes-overlay', 'wrapped-overlay', 'share-overlay'];
         const anyModalOpen = modalIds.some(id => document.getElementById(id)?.classList.contains('is-open'));
         closeRatingModal();
         closeConfirmModal();
@@ -3365,6 +3366,7 @@ document.addEventListener('keydown', event => {
         closeProgressPrompt();
         closeQuoteVault();
         closeWrappedModal();
+        closeShareModal();
         if (!anyModalOpen && bookDrawerOpen) {
             closeBookDrawer();
             return;
@@ -5286,9 +5288,153 @@ function renderBookMilestones() {
 
 
 /* ==========================================================================
-   Shareable Pastel Favorites Card
+   Share Favorites & Archival PDF Shelf Backup Modal
    ========================================================================== */
-async function shareShelf() {
+let sharePdfScope = 'all';
+
+function shareShelf() {
+    openShareModal();
+}
+
+function openShareModal() {
+    setSharePdfScope('all');
+    const notesCheck = document.getElementById('share-pdf-notes');
+    const quotesCheck = document.getElementById('share-pdf-quotes');
+    if (notesCheck) notesCheck.checked = true;
+    if (quotesCheck) quotesCheck.checked = true;
+    renderShareModalSummary();
+    document.getElementById('share-overlay')?.classList.add('is-open');
+}
+
+function closeShareModal() {
+    document.getElementById('share-overlay')?.classList.remove('is-open');
+}
+
+function setSharePdfScope(scope) {
+    sharePdfScope = scope === 'favorites' ? 'favorites' : 'all';
+    document.querySelectorAll('[data-share-scope]').forEach(btn => {
+        const active = btn.dataset.shareScope === sharePdfScope;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+    });
+    renderShareModalSummary();
+}
+
+function renderShareModalSummary() {
+    const readBooks = library.filter(b => b.status === 'read');
+    const includeQuotes = Boolean(document.getElementById('share-pdf-quotes')?.checked);
+    const quoteCount = Array.isArray(quotes) ? quotes.length : 0;
+
+    const pdfMetaEl = document.getElementById('share-pdf-meta');
+    const pdfBtn = document.getElementById('share-pdf-btn');
+
+    if (sharePdfScope === 'favorites') {
+        const parts = [`${readBooks.length} finished ${readBooks.length === 1 ? 'title' : 'titles'}`];
+        if (includeQuotes && quoteCount > 0) {
+            parts.push(`${quoteCount} ${quoteCount === 1 ? 'quote' : 'quotes'}`);
+        }
+        if (pdfMetaEl) pdfMetaEl.textContent = parts.join(' · ');
+        if (pdfBtn) pdfBtn.disabled = readBooks.length === 0 && !(includeQuotes && quoteCount > 0);
+    } else {
+        const activeShelves = new Set(library.map(b => b.status).filter(Boolean)).size;
+        const parts = [`${library.length} ${library.length === 1 ? 'title' : 'titles'}`];
+        if (activeShelves > 0) {
+            parts.push(`${activeShelves} ${activeShelves === 1 ? 'shelf' : 'shelves'}`);
+        }
+        if (includeQuotes && quoteCount > 0) {
+            parts.push(`${quoteCount} ${quoteCount === 1 ? 'quote' : 'quotes'}`);
+        }
+        if (pdfMetaEl) pdfMetaEl.textContent = parts.join(' · ');
+        if (pdfBtn) pdfBtn.disabled = library.length === 0 && !(includeQuotes && quoteCount > 0);
+    }
+
+    const pngMetaEl = document.getElementById('share-png-meta');
+    const pngDescEl = document.getElementById('share-png-desc');
+    const pngBtn = document.getElementById('share-png-btn');
+
+    if (readBooks.length > 0) {
+        const shown = Math.min(6, readBooks.length);
+        if (pngMetaEl) pngMetaEl.textContent = `Top ${shown} of ${readBooks.length} finished`;
+        if (pngDescEl) pngDescEl.textContent = 'Saves a vertical pastel PNG card featuring your top finished and rated titles.';
+        if (pngBtn) pngBtn.disabled = false;
+    } else {
+        if (pngMetaEl) pngMetaEl.textContent = 'No finished titles yet';
+        if (pngDescEl) pngDescEl.textContent = 'Finish at least one title to generate a pastel favorites card. Your full PDF backup above works anytime.';
+        if (pngBtn) pngBtn.disabled = true;
+    }
+}
+
+async function exportShelfPdfBackup() {
+    const exporter = window.ReadingNookShelfPdf?.exportPdfSummary;
+    if (typeof exporter !== 'function') {
+        showToast('PDF exporter is still loading. Please try again in a moment.');
+        return;
+    }
+
+    const includeNotes = Boolean(document.getElementById('share-pdf-notes')?.checked);
+    const includeQuotes = Boolean(document.getElementById('share-pdf-quotes')?.checked);
+    const readBooks = library.filter(b => b.status === 'read');
+
+    if (sharePdfScope === 'favorites' && readBooks.length === 0 && (!includeQuotes || quotes.length === 0)) {
+        showToast('Finish at least one title to export Favorites Only, or choose Complete Library.');
+        return;
+    }
+    if (sharePdfScope === 'all' && library.length === 0 && (!includeQuotes || quotes.length === 0)) {
+        showToast('Add at least one title or quote before exporting your PDF backup.');
+        return;
+    }
+
+    const pdfBtn = document.getElementById('share-pdf-btn');
+    const originalHtml = pdfBtn ? pdfBtn.innerHTML : '';
+    if (pdfBtn) {
+        pdfBtn.disabled = true;
+        pdfBtn.textContent = 'Building PDF...';
+    }
+
+    try {
+        await new Promise(resolve => setTimeout(resolve, 30));
+
+        const ratedBooks = readBooks.filter(b => normalizeHalfStar(b.rating) > 0);
+        const avgRating = ratedBooks.length
+            ? `${(ratedBooks.reduce((sum, b) => sum + normalizeHalfStar(b.rating), 0) / ratedBooks.length).toFixed(1)}/5`
+            : '--';
+        const streakStats = computeReadingStreakStats();
+
+        const result = exporter({
+            readerName: getActiveDisplayName(),
+            scope: sharePdfScope,
+            includeNotes,
+            includeQuotes,
+            books: library,
+            quotes: Array.isArray(quotes) ? quotes : [],
+            stats: {
+                totalCount: library.length,
+                readingCount: library.filter(b => b.status === 'reading').length,
+                tbrCount: library.filter(b => b.status === 'tbr').length,
+                finishedCount: readBooks.length,
+                dnfCount: library.filter(b => b.status === 'dnf').length,
+                avgRating,
+                yearlyGoal: getYearlyGoal(),
+                currentStreak: streakStats.currentStreak,
+                longestStreak: streakStats.longestStreak,
+                activeDays182: streakStats.activeDays182,
+            },
+            exportedAt: new Date(),
+        });
+
+        const pageWord = result.pageCount === 1 ? 'page' : 'pages';
+        showToast(`Saved ${result.filename} (${result.pageCount} ${pageWord}).`);
+    } catch {
+        showToast('Could not generate the PDF summary. Please try again.');
+    } finally {
+        if (pdfBtn) {
+            pdfBtn.innerHTML = originalHtml;
+            renderShareModalSummary();
+        }
+    }
+}
+
+async function downloadFavoritesCardPng() {
     const readBooks = library
         .filter(b => b.status === 'read')
         .sort((a, b) => (b.rating || 0) - (a.rating || 0));
@@ -5301,6 +5447,13 @@ async function shareShelf() {
     if (typeof html2canvas !== 'function') {
         showToast('Export helper is still loading. Try again in a moment.');
         return;
+    }
+
+    const pngBtn = document.getElementById('share-png-btn');
+    const originalLabel = pngBtn ? pngBtn.textContent : 'Download Favorites PNG';
+    if (pngBtn) {
+        pngBtn.disabled = true;
+        pngBtn.textContent = 'Generating PNG...';
     }
 
     const exportArea = document.createElement('div');
@@ -5358,6 +5511,10 @@ async function shareShelf() {
         showToast('Could not generate share image.');
     } finally {
         document.body.removeChild(exportArea);
+        if (pngBtn) {
+            pngBtn.textContent = originalLabel;
+            renderShareModalSummary();
+        }
     }
 }
 
